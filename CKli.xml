@@ -29,6 +29,6 @@
   <Repository Url="https://github.com/CK-Build/CK-SVersion" />
   <Repository Url="https://github.com/CK-Build/CK-Packaging-Abstractions" />
   <Reference Url="https://github.com/signature-opensource/CK-Stack">
-    <Profile Branch="explo/linux" Version="2026.11.27-0.linux" />
+    <Profile Branch="explo/linux" Version="2026.12.2-0.linux" />
   </Reference>
 </CKli>
