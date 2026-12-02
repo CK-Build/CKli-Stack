@@ -48,7 +48,7 @@ public class PluginSetTests
     }
 
     /// <summary>
-    /// The 5 attributes of the 4 plugins that support them, each set through its "Plugin.Attribute" long form.
+    /// The 6 attributes of the 4 plugins that support them, each set through its "Plugin.Attribute" long form.
     /// The long form is honored: an attribute is submitted to the named plugin only.
     /// </summary>
     [Test]
@@ -63,12 +63,14 @@ public class PluginSetTests
         (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "plugin", "set", "VersionTag.RemoveUselessFakeTag", "true" )).ShouldBeTrue();
         (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "plugin", "set", "Publish.KeepLocalReleaseAfterPublish", "true" )).ShouldBeTrue();
         (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "plugin", "set", "Build.DeleteBeforeBuild", "$StObjGen" )).ShouldBeTrue();
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "plugin", "set", "Build.ReleaseOnWindows", "true" )).ShouldBeTrue();
 
         PluginAttribute( stack, "BranchModel", "AutoFixDevBranch" ).ShouldBe( "false" );
         PluginAttribute( stack, "VersionTag", "AutoFixRemovableTag" ).ShouldBe( "true" );
         PluginAttribute( stack, "VersionTag", "RemoveUselessFakeTag" ).ShouldBe( "true" );
         PluginAttribute( stack, "Publish", "KeepLocalReleaseAfterPublish" ).ShouldBe( "true" );
         PluginAttribute( stack, "Build", "DeleteBeforeBuild" ).ShouldBe( "$StObjGen" );
+        PluginAttribute( stack, "Build", "ReleaseOnWindows" ).ShouldBe( "true" );
 
         // The plugin short name is case insensitive (the attribute name is too).
         (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "plugin", "unset", "publish.keeplocalreleaseafterpublish" )).ShouldBeTrue();
@@ -195,6 +197,37 @@ public class PluginSetTests
 
         (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "plugin", "unset", "DeleteBeforeBuild" )).ShouldBeTrue();
         PluginAttribute( stack, "Build", "DeleteBeforeBuild" ).ShouldBeNull();
+    }
+
+    /// <summary>
+    /// "ReleaseOnWindows" is a boolean attribute of &lt;Build&gt;: "ckli plugin info" describes it in both states.
+    /// </summary>
+    [Test]
+    public async Task ReleaseOnWindows_is_set_shown_and_unset_Async()
+    {
+        using var testEnv = await TestHelper.CKliCreateFakeBuildTestEnvAsync().ConfigureAwait( false );
+        var stack = await testEnv.CreateStackAsync( pluginConfigurationEditor: Helper.ConfigureFakeFeeds ).ConfigureAwait( false );
+        var world = stack.DefaultWorld;
+        var display = stack.Screen;
+
+        display.Clear();
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "plugin", "info", "--skip-pull-stack" )).ShouldBeTrue();
+        display.ToString().ShouldContain( "is false (the default): every version is built on any operating system." );
+
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "plugin", "set", "ReleaseOnWindows", "true" )).ShouldBeTrue();
+        PluginAttribute( stack, "Build", "ReleaseOnWindows" ).ShouldBe( "true" );
+        display.Clear();
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "plugin", "info", "--skip-pull-stack" )).ShouldBeTrue();
+        display.ToString().ShouldContain( "is true: the Release versions are built on Windows only" );
+        // The two attributes of the plugin are both described.
+        display.ToString().ShouldContain( "DeleteBeforeBuild" );
+
+        // A boolean attribute takes "true" or "false" only: the definition file is left untouched.
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "plugin", "set", "ReleaseOnWindows", "yes" )).ShouldBeFalse();
+        PluginAttribute( stack, "Build", "ReleaseOnWindows" ).ShouldBe( "true" );
+
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "plugin", "unset", "ReleaseOnWindows" )).ShouldBeTrue();
+        PluginAttribute( stack, "Build", "ReleaseOnWindows" ).ShouldBeNull();
     }
 
     static string? PluginAttribute( FakeBuildStack stack, string pluginName, string attributeName )
