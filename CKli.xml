@@ -10,9 +10,7 @@
         </Feed>
       </NuGet>
     </ArtifactHandler>
-    <BranchModel Root="stable">
-      <Explo Name="explo/uc-linux" Link="Full" Parent="stable" />
-    </BranchModel>
+    <BranchModel Root="stable" />
     <Build />
     <CommonFiles />
     <HotZone />
