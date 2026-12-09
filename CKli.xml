@@ -12,7 +12,6 @@
     </ArtifactHandler>
     <BranchModel Root="stable">
       <Explo Name="explo/uc-linux" Link="Full" Parent="stable" />
-      <Explo Name="explo/linux" Link="Full" Parent="stable" />
     </BranchModel>
     <Build />
     <CommonFiles />
