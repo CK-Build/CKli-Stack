@@ -210,6 +210,36 @@ public class ProjectRetireTests
     }
 
     /// <summary>
+    /// The stable versions of a package published before its retirement are not its tombstone: the tombstone is
+    /// published only by a stable version built from it. Until then, the root branch keeps it and builds it.
+    /// </summary>
+    [Test]
+    public async Task a_live_stable_version_is_not_the_published_tombstone_Async()
+    {
+        using var testEnv = await TestHelper.CKliCreateFakeBuildTestEnvAsync().ConfigureAwait( false );
+        var stack = await testEnv.CreateStackAsync( pluginConfigurationEditor: Helper.ConfigureFakeFeeds ).ConfigureAwait( false );
+        var repo = await stack.DefaultWorld.CreateRepoAsync( "X-Libs", "v1.0.0" ).ConfigureAwait( false );
+        await AddLibrariesAsync( repo ).ConfigureAwait( false );
+        // Lib.B is published alive (v1.0.1).
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, repo.Root, "publish", "--regular" )).ShouldBeTrue();
+
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, repo.Root, "project", "retire", "Lib.B", "--reason", "Obsolete." )).ShouldBeTrue();
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, repo.Root, "commit", "Lib.B is retired." )).ShouldBeTrue();
+
+        // v1.0.1 is not the tombstone: nothing must be removed, the build is not blocked.
+        stack.Screen.Clear();
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, repo.Root, "issue" )).ShouldBeTrue();
+        stack.Screen.ToString().ShouldNotContain( "Lib.B" );
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, repo.Root, "build" )).ShouldBeTrue();
+
+        // The tombstone v2.0.0 is published: now it must be removed.
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, repo.Root, "publish", "--regular" )).ShouldBeTrue();
+        stack.Screen.Clear();
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, repo.Root, "issue" )).ShouldBeTrue();
+        stack.Screen.ToString().ShouldContain( "Folder 'Lib.B' must be deleted." );
+    }
+
+    /// <summary>
     /// A package without assembly is not a tombstone: a "dotnet new" template package doesn't include its build output
     /// either. A tombstone packs a "buildTransitive/&lt;PackageId&gt;.targets": a former manual one, whose package path
     /// is a folder (the file name comes from the Include), is still one.
