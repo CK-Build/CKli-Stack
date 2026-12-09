@@ -3,6 +3,7 @@ using CKli;
 using CKli.Core;
 using NUnit.Framework;
 using Shouldly;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using static CK.Testing.MonitorTestHelper;
@@ -92,6 +93,59 @@ public class ParallelPublishTests
         {
             e.GitRepository.Repository.Tags[localTag].ShouldNotBeNull();
         }
+    }
+
+    /// <summary>
+    /// The fake nuget.org feed fails (its folder is replaced by a file): it is closed and the Signature-OpenSource feed
+    /// still receives the packages of X-Core and of its consumer X-Top, while nothing is released. Once the feed
+    /// works again, a new publication pushes the missing packages and releases both.
+    /// </summary>
+    [Test]
+    public async Task a_failing_feed_is_closed_and_the_other_feeds_go_on_Async()
+    {
+        using var testEnv = await TestHelper.CKliCreateFakeBuildTestEnvAsync().ConfigureAwait( false );
+        var stack = await testEnv.CreateStackAsync( pluginConfigurationEditor: Helper.ConfigureFakeFeeds ).ConfigureAwait( false );
+        var world = stack.DefaultWorld;
+
+        var rCore = await world.CreateRepoAsync( "X-Core", "v1.0.0" ).ConfigureAwait( false );
+        await world.CreateRepoAsync( "X-Top", "v1.0.0", references: [rCore] ).ConfigureAwait( false );
+        TestHelper.TouchAndCommit( rCore.WorkingFolderPath, branchName: null );
+
+        var (nugetOrgFeed, sosFeed) = Helper.GetFakeFeedPaths( testEnv.Path );
+        var nugetOrgBefore = FeedPackages( nugetOrgFeed );
+        var sosBefore = FeedPackages( sosFeed );
+        // Breaks the fake nuget.org: its folder becomes a file.
+        var brokenFolder = nugetOrgFeed.Path + ".moved";
+        Directory.Move( nugetOrgFeed, brokenFolder );
+        File.WriteAllText( nugetOrgFeed, "Not a feed." );
+        using( TestHelper.Monitor.CollectTexts( out var logs ) )
+        {
+            (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "publish", "--regular" )).ShouldBeFalse();
+            logs.ShouldContain( "Failed to push packages to feed 'NuGet': nothing more is pushed to it, the other feeds go on." );
+            logs.ShouldContain( t => t.StartsWith( "The feed(s) 'NuGet' failed and have been closed: 2 repositories have been pushed to the other feeds only" ) );
+            logs.ShouldNotContain( t => t.Contains( "skipped: one of its upstream publications failed" ) );
+        }
+        // The other feed received the packages of both repositories, nothing is released.
+        var sosNew = FeedPackages( sosFeed ).Except( sosBefore ).ToArray();
+        sosNew.Length.ShouldBeGreaterThanOrEqualTo( 2 );
+        RemoteVersionTags( stack, "X-Core" ).ShouldBeEmpty();
+        RemoteVersionTags( stack, "X-Top" ).ShouldBeEmpty();
+
+        // The feed works again: the next publication pushes the missing packages and releases both.
+        File.Delete( nugetOrgFeed );
+        Directory.Move( brokenFolder, nugetOrgFeed );
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "publish", "--regular" )).ShouldBeTrue();
+        FeedPackages( nugetOrgFeed ).Except( nugetOrgBefore ).ShouldBe( sosNew, ignoreOrder: true );
+        RemoteVersionTags( stack, "X-Core" ).ShouldNotBeEmpty();
+        RemoteVersionTags( stack, "X-Top" ).ShouldNotBeEmpty();
+    }
+
+    // The "package@version" of a fake feed (a folder per package, a folder per version).
+    static string[] FeedPackages( string feed )
+    {
+        return Directory.GetDirectories( feed )
+                        .SelectMany( p => Directory.GetDirectories( p ).Select( v => $"{Path.GetFileName( p )}@{Path.GetFileName( v )}" ) )
+                        .ToArray();
     }
 
     static string[] RemoteVersionTags( FakeBuildStack stack, string repoName )
