@@ -9,8 +9,8 @@ alike. Where a commit lands is in [the branching guidelines](branching.md).
   commit first (the plugins depend on `CKli.Plugins.Core`). An intermediate commit that doesn't compile is accepted.
 - **The test changes of `Plugins.Tests` are a separate commit** in `.PublicStack` (see
   [the branching guidelines](branching.md#branch-details)).
-- **The encoding of the files is set by `.editorconfig` and `.gitattributes`** (UTF-8 without a BOM, with CRLF line
-  endings): never override them.
+- **The encoding of the files is set by `.editorconfig` and `.gitattributes`** (UTF-8 without a BOM, with the line
+  endings of the platform): never override them.
 - **A split commit is a real state:** each intermediate tree builds and passes the specific tests of its change before
   it is committed, so that `git bisect` lands on something that existed. The whole `Plugins.Tests` suite runs once for
   the change set, before anything is pushed (see
