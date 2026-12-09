@@ -11,7 +11,7 @@
       </NuGet>
     </ArtifactHandler>
     <BranchModel Root="stable">
-      <Explo Name="explo/linux" Link="Full" Parent="stable" />
+      <Explo Name="explo/uc-linux" Link="Full" Parent="stable" />
     </BranchModel>
     <Build />
     <CommonFiles />
@@ -28,7 +28,5 @@
   <Repository Url="https://github.com/CK-Build/CKli" />
   <Repository Url="https://github.com/CK-Build/CK-SVersion" />
   <Repository Url="https://github.com/CK-Build/CK-Packaging-Abstractions" />
-  <Reference Url="https://github.com/signature-opensource/CK-Stack">
-    <Profile Branch="explo/linux" Version="2026.12.2-0.linux" />
-  </Reference>
+  <Reference Url="https://github.com/signature-opensource/CK-Stack" />
 </CKli>

@@ -84,6 +84,9 @@
     "explo/linux": [
       "2026.12.2-0.linux",
       "2026.11.30-0.linux"
+    ],
+    "explo/linux-ci": [
+      "2026.12.7-0.linux.0.ci.0"
     ]
   },
   "Deprecated": {

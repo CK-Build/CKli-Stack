@@ -6,6 +6,7 @@ using NUnit.Framework;
 using Shouldly;
 using System;
 using System.IO;
+using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using System.Xml.Linq;
 using static CK.Testing.MonitorTestHelper;
@@ -303,5 +304,36 @@ public class ReleaseOnWindowsTests
         display.ToString().ShouldContain( "is 'yes': this is invalid" );
 
         (await CKliCommands.ExecAsync( TestHelper.Monitor, repo.World.WorldRoot, "plugin", "set", "ReleaseOnWindows", "true" )).ShouldBeTrue();
+    }
+
+    /// <summary>
+    /// With "--json" the refusal is in the document: it reports the failure, its messages say why, and the
+    /// roadmap that is refused is still in its data.
+    /// </summary>
+    [Test]
+    public async Task regular_build_refusal_is_in_the_json_document_Async()
+    {
+        using var testEnv = await TestHelper.CKliCreateFakeBuildTestEnvAsync().ConfigureAwait( false );
+        var repo = await CreateRepoWithChangeAsync( testEnv, Flag( "true" ) ).ConfigureAwait( false );
+
+        var context = repo.Root.SetScreen( new JsonScreen() );
+        // The CLI registers a ScreenLogger on its monitor (Program.cs): it is what brings the errors to the screen.
+        var screenLogger = TestHelper.Monitor.Output.RegisterClient( new ScreenLogger( TestHelper.Monitor, context.Screen, null ) );
+        try
+        {
+            (await CKliCommands.ExecAsync( TestHelper.Monitor, context, "build", "--regular", "--dry-run", "--json" )).ShouldBe( !_refused );
+        }
+        finally
+        {
+            TestHelper.Monitor.Output.UnregisterClient( screenLogger );
+        }
+
+        var doc = JsonNode.Parse( context.Screen.ToString() )!;
+        doc["success"]!.GetValue<bool>().ShouldBe( !_refused );
+        doc["data"]!["roadmap"].ShouldNotBeNull();
+        if( _refused )
+        {
+            doc["messages"]!.ToJsonString().ShouldContain( "must be built on Windows" );
+        }
     }
 }
