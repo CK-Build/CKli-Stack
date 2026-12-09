@@ -26,5 +26,7 @@
   <Repository Url="https://github.com/CK-Build/CKli" />
   <Repository Url="https://github.com/CK-Build/CK-SVersion" />
   <Repository Url="https://github.com/CK-Build/CK-Packaging-Abstractions" />
-  <Reference Url="https://github.com/signature-opensource/CK-Stack" />
+  <Reference Url="https://github.com/signature-opensource/CK-Stack">
+    <Profile Version="2026.12.9" />
+  </Reference>
 </CKli>
