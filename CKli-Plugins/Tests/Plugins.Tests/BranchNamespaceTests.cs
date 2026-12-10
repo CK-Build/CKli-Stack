@@ -120,7 +120,7 @@ public class BranchNamespaceTests
     }
 
     /// <summary>
-    /// The &lt;Prerelease&gt; element order is irrelevant: the CSemVer prerelease names carry a total order, so
+    /// The &lt;Prerelease&gt; element order is irrelevant: the conformant prerelease names (alpha..zulu) carry a total order, so
     /// the parent chain is a function of the names alone. The parser sorts them and writes them back in
     /// decreasing stability order.
     /// </summary>
