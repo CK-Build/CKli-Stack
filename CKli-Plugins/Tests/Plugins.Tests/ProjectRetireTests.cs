@@ -344,7 +344,7 @@ public class ProjectRetireTests
         display.ToString().ShouldContain( "X-Libs v1.0.0 → ⏚/v1.0.1--ci.1 (CodeChange)" );
     }
 
-    static async Task AddLibrariesAsync( FakeBuildRepo repo )
+    internal static async Task AddLibrariesAsync( FakeBuildRepo repo )
     {
         var root = repo.WorkingFolderPath;
         WriteProject( root, "Lib.C", null );
