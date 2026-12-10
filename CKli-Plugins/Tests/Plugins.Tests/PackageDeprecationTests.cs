@@ -256,6 +256,34 @@ public class PackageDeprecationTests
     }
 
     /// <summary>
+    /// --dry-run displays the whole propagation and changes nothing: no tag is written nor removed, no package
+    /// leaves the feeds.
+    /// </summary>
+    [Test]
+    public async Task a_dry_run_displays_the_propagation_and_changes_nothing_Async()
+    {
+        var (testEnv, world, libs, consumer) = await SetupAsync().ConfigureAwait( false );
+        using var _ = testEnv;
+        var feeds = Helper.GetFakeFeedPaths( TestHelper.CKliClonedPath.AppendPart( "SetupAsync" ) );
+        var libsTags = GetTagNames( libs );
+        var consumerTags = GetTagNames( consumer );
+
+        using( TestHelper.Monitor.CollectTexts( out var logs ) )
+        {
+            (await CKliCommands.ExecAsync( TestHelper.Monitor, libs.Root, "version", "deprecate", "v1.0.1", "--immediate", "--dry-run" )).ShouldBeTrue();
+            logs.ShouldContain( "Would create 'v1.0.1+deprecated' in 'X-Libs' (expired: its version tags would be removed)." );
+            logs.ShouldContain( l => l.StartsWith( "Would create '" ) && l.Contains( "+deprecated' in 'X-Consumer'" ), "The propagation reaches the consumer." );
+            logs.ShouldContain( l => l.StartsWith( "Dry run: " )
+                                     && l.Contains( " in 2 repositories would be deprecated, already expired: " )
+                                     && l.EndsWith( "Nothing has been changed." ) );
+            logs.ShouldNotContain( l => l.StartsWith( "Cleanup: " ) );
+        }
+        GetTagNames( libs ).ShouldBe( libsTags, ignoreOrder: true );
+        GetTagNames( consumer ).ShouldBe( consumerTags, ignoreOrder: true );
+        Directory.Exists( feeds.NuGetOrgPath.Combine( "lib.b/1.0.1" ) ).ShouldBeTrue();
+    }
+
+    /// <summary>
     /// An immutable feed (Retention="Immutable") keeps the packages: the cleanup records it ("Kept:").
     /// </summary>
     [Test]
