@@ -48,7 +48,8 @@ public class PluginSetTests
     }
 
     /// <summary>
-    /// The 6 attributes of the 4 plugins that support them, each set through its "Plugin.Attribute" long form.
+    /// The 6 attributes of the 4 plugins that support them, each set through its "Plugin.Attribute" long form (the 7
+    /// deprecation policy attributes of the VersionTag plugin are covered by DeprecationPolicyTests).
     /// The long form is honored: an attribute is submitted to the named plugin only.
     /// </summary>
     [Test]
