@@ -31,7 +31,7 @@ It manages 2 repositories, cloned as siblings of this `.PublicStack/` folder (at
 | Repo | Local path | What it is |
 |---|---|---|
 | [`CK-Build/CKli`](https://github.com/CK-Build/CKli) | `../CKli/` | The CKli tool itself: `CKli.Core`, `CKli.Loader`, `CKli.Plugins.Core`, `CKli.Testing`, the `CKli` CLI, and the source of the 9 Standard Plugins. |
-| [`CK-Build/CK-SVersion`](https://github.com/CK-Build/CK-SVersion) | `../CK-SVersion/` | A dependency of CKli (CSemVer-related versioning library). |
+| [`CK-Build/CK-SVersion`](https://github.com/CK-Build/CK-SVersion) | `../CK-SVersion/` | A dependency of CKli: the `SVersion` versioning library and its Conformant SVersion subset. |
 
 ...and it enables all 9 Standard Plugins shipped with CKli, in `Debug` compile mode — see
 [`CKli-Plugins/README.md`](CKli-Plugins/README.md) for what each one does.
