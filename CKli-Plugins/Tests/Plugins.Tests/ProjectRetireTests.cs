@@ -2,6 +2,7 @@ using CK.Core;
 using CKli;
 using NUnit.Framework;
 using Shouldly;
+using System;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -42,7 +43,11 @@ public class ProjectRetireTests
         var targets = File.ReadAllText( folder.Combine( "MSBuild/Lib.B.targets" ) );
         targets.ShouldContain( """<Target Name="Lib_B_IsDeprecated" BeforeTargets="ResolveAssemblyReferences">""" );
         targets.ShouldContain( """Text="Package 'Lib.B' is deprecated and has no replacement: Use Lib.A directly." """ );
-        File.ReadAllText( folder.AppendPart( "README.md" ) ).ShouldStartWith( "# Lib.B\r\n\r\n**Deprecated: no replacement.**" );
+        // A new file has the newline of the platform.
+        var readme = File.ReadAllText( folder.AppendPart( "README.md" ) );
+        readme.ShouldStartWith( $"# Lib.B{Environment.NewLine}{Environment.NewLine}**Deprecated: no replacement.**" );
+        (readme == readme.ReplaceLineEndings()).ShouldBeTrue( "README.md uses the newline of the platform." );
+        (targets == targets.ReplaceLineEndings()).ShouldBeTrue( "The .targets file uses the newline of the platform." );
         File.ReadAllText( folder.Combine( "docs/Package.md" ) ).ShouldContain( "Use Lib.A directly." );
         // Lands on the "dev/" branch, nothing committed.
         using var e = repo.CreateEditor();
@@ -181,6 +186,9 @@ public class ProjectRetireTests
         await AddLibrariesAsync( repo ).ConfigureAwait( false );
 
         (await CKliCommands.ExecAsync( TestHelper.Monitor, repo.Root, "project", "retire", "Lib.B", "--reason", "Obsolete." )).ShouldBeTrue();
+        // The solution uses LF: the fix that removes the tombstone project must keep it.
+        var slnx = repo.WorkingFolderPath.AppendPart( repo.SolutionFileName );
+        File.WriteAllText( slnx, File.ReadAllText( slnx ).ReplaceLineEndings( "\n" ) );
         (await CKliCommands.ExecAsync( TestHelper.Monitor, repo.Root, "commit", "Lib.B is retired." )).ShouldBeTrue();
         // Not published yet: nothing blocks.
         (await CKliCommands.ExecAsync( TestHelper.Monitor, repo.Root, "build" )).ShouldBeTrue();
@@ -204,7 +212,9 @@ public class ProjectRetireTests
             e.GitRepository.GetSimpleStatusInfo().IsDirty.ShouldBeFalse();
             var tip = e.GitRepository.Repository.Branches["dev/stable"].ShouldNotBeNull().Tip;
             tip.Tree["Lib.B"].ShouldBeNull();
-            ((LibGit2Sharp.Blob)tip.Tree[repo.SolutionFileName].Target).GetContentText().ShouldNotContain( "Lib.B" );
+            var solution = ((LibGit2Sharp.Blob)tip.Tree[repo.SolutionFileName].Target).GetContentText();
+            solution.ShouldNotContain( "Lib.B" );
+            solution.Contains( '\r' ).ShouldBeFalse( "The rewritten solution keeps its LF newline." );
         }
         (await CKliCommands.ExecAsync( TestHelper.Monitor, repo.Root, "build" )).ShouldBeTrue();
     }

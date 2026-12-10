@@ -34,8 +34,9 @@ public class PublishedIndexMergeTests
         (await CKliCommands.ExecAsync( TestHelper.Monitor, bob, "publish", "--regular" )).ShouldBeTrue();
 
         var bobStackFolder = bobStack.StackRoot.AppendPart( StackRepository.PublicStackName );
-        File.ReadAllText( bobStackFolder.AppendPart( ".gitattributes" ) )
-            .ShouldContain( PublishPlugin.IndexMergeAttributeLine );
+        var attributes = File.ReadAllText( bobStackFolder.AppendPart( ".gitattributes" ) );
+        attributes.ShouldContain( PublishPlugin.IndexMergeAttributeLine );
+        (attributes == attributes.ReplaceLineEndings()).ShouldBeTrue( "A new .gitattributes uses the newline of the platform." );
         var bobPublished = new PublishedFolder( bobStackFolder.AppendPart( "Published" ) );
         var first = bobPublished.Profiles.Single();
 
