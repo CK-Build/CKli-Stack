@@ -4,6 +4,8 @@ using CKli.Core;
 using NUnit.Framework;
 using Shouldly;
 using System.IO;
+using System.Linq;
+using System.Xml.Linq;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using static CK.Testing.MonitorTestHelper;
@@ -21,10 +23,19 @@ namespace Plugins.Tests;
 /// </summary>
 public class PackageDeprecationTests
 {
-    static async Task<(FakeBuildTestEnv Env, FakeBuildWorld World, FakeBuildRepo Libs, FakeBuildRepo Consumer)> SetupAsync()
+    static async Task<(FakeBuildTestEnv Env, FakeBuildWorld World, FakeBuildRepo Libs, FakeBuildRepo Consumer)> SetupAsync( bool immutableNuGetOrg = false )
     {
         var testEnv = await TestHelper.CKliCreateFakeBuildTestEnvAsync().ConfigureAwait( false );
-        var stack = await testEnv.CreateStackAsync( pluginConfigurationEditor: Helper.ConfigureFakeFeeds ).ConfigureAwait( false );
+        var stack = await testEnv.CreateStackAsync( pluginConfigurationEditor: ( monitor, stackPath, plugins ) =>
+        {
+            Helper.ConfigureFakeFeeds( monitor, stackPath, plugins );
+            if( immutableNuGetOrg )
+            {
+                plugins.Elements( "ArtifactHandler" ).Elements( "NuGet" ).Elements( "Feed" )
+                       .First( f => (string?)f.Attribute( "Name" ) == "NuGet" )
+                       .SetAttributeValue( "Retention", "Immutable" );
+            }
+        } ).ConfigureAwait( false );
         var world = stack.DefaultWorld;
         var libs = await world.CreateRepoAsync( "X-Libs", "v1.0.0" ).ConfigureAwait( false );
         await ProjectRetireTests.AddLibrariesAsync( libs ).ConfigureAwait( false );
@@ -231,5 +242,23 @@ public class PackageDeprecationTests
             (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "version", "cleanup" )).ShouldBeTrue();
             logs.ShouldContain( "No expired deprecation to clean." );
         }
+    }
+
+    /// <summary>
+    /// An immutable feed (Retention="Immutable") keeps the packages: the cleanup records it ("Kept:").
+    /// </summary>
+    [Test]
+    public async Task an_immutable_feed_keeps_the_packages_Async()
+    {
+        var (testEnv, world, libs, consumer) = await SetupAsync( immutableNuGetOrg: true ).ConfigureAwait( false );
+        using var _ = testEnv;
+        var feeds = Helper.GetFakeFeedPaths( TestHelper.CKliClonedPath.AppendPart( "SetupAsync" ) );
+
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, libs.Root, "version", "deprecate", "v1.0.1", "-p", "Lib.B", "--immediate" )).ShouldBeTrue();
+        Directory.Exists( feeds.NuGetOrgPath.Combine( "lib.b/1.0.1" ) ).ShouldBeTrue( "Immutable." );
+        Directory.Exists( feeds.SignatureOSPath.Combine( "lib.b/1.0.1" ) ).ShouldBeFalse();
+        var message = GetTagMessage( libs, "v1.0.1+deprecated" ).ShouldNotBeNull();
+        message.ShouldContain( "Cleaned: " );
+        message.ShouldContain( "Kept: NuGet" );
     }
 }
