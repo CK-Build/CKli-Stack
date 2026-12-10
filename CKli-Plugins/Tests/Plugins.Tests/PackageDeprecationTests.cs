@@ -3,6 +3,7 @@ using CKli;
 using CKli.Core;
 using NUnit.Framework;
 using Shouldly;
+using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using static CK.Testing.MonitorTestHelper;
 
@@ -108,5 +109,64 @@ public class PackageDeprecationTests
             (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "package", "deprecate", "Lib.B", "--days", "30" )).ShouldBeTrue();
             logs.ShouldContain( "No published version of package 'Lib.B' to deprecate." );
         }
+    }
+
+    /// <summary>
+    /// "ckli package info" lists the published versions of a package, grouped by the repository that produces it, with
+    /// their state. The dead versions are hidden unless "--with-dead-versions".
+    /// </summary>
+    [Test]
+    public async Task package_info_Async()
+    {
+        var (testEnv, world, libs, consumer) = await SetupAsync().ConfigureAwait( false );
+        using var _ = testEnv;
+        var display = world.Stack.Screen;
+
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, libs.Root, "version", "deprecate", "v1.0.1", "-p", "Lib.B", "--days", "30", "--reason", "Buggy." )).ShouldBeTrue();
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, libs.Root, "version", "deprecate", "v1.0.1", "-p", "X.Libs", "--immediate" )).ShouldBeTrue();
+
+        display.Clear();
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "package", "info", "Lib.B" )).ShouldBeTrue();
+        var text = display.ToString();
+        text.ShouldContain( "Package 'Lib.B' is produced by 'X-Libs' (" );
+        text.ShouldContain( "  v1.0.2 (current version)" );
+        text.ShouldContain( "  v1.0.1 deprecated until " );
+        text.ShouldContain( ": Buggy." );
+        text.ShouldNotContain( "v1.0.0" );
+
+        // X.Libs@1.0.1 is dead: hidden unless asked. Its consumer is listed with --consumers.
+        display.Clear();
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "package", "info", "X.Libs", "-c" )).ShouldBeTrue();
+        text = display.ToString();
+        text.ShouldNotContain( "v1.0.1" );
+        text.ShouldContain( "  v1.0.0" );
+        display.Clear();
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "package", "info", "X.Libs", "--consumers", "--with-dead-versions" )).ShouldBeTrue();
+        text = display.ToString();
+        text.ShouldContain( "  v1.0.1 dead since " );
+        text.ShouldContain( "consumed by X-Consumer/" );
+
+        // A version can be named. An unknown package is an error.
+        display.Clear();
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "package", "info", "Lib.B@1.0.2" )).ShouldBeTrue();
+        text = display.ToString();
+        text.ShouldContain( "  v1.0.2 (current version)" );
+        text.ShouldNotContain( "v1.0.1" );
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "package", "info", "Nope" )).ShouldBeFalse();
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "package", "info", "Lib.B@9.9.9" )).ShouldBeFalse();
+
+        // JSON.
+        var context = world.WorldRoot.SetScreen( new JsonScreen() );
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, context, "package", "info", "Lib.B@1.0.1", "--json", "-c" )).ShouldBeTrue();
+        var data = JsonNode.Parse( context.Screen.ToString()! )!["data"]!;
+        data["package"]!.GetValue<string>().ShouldBe( "Lib.B" );
+        var producer = data["producers"]!.AsArray().ShouldHaveSingleItem()!;
+        producer["repo"]!.GetValue<string>().ShouldBe( "X-Libs" );
+        var v = producer["versions"]!.AsArray().ShouldHaveSingleItem()!;
+        v["version"]!.GetValue<string>().ShouldBe( "1.0.1" );
+        v["state"]!.GetValue<string>().ShouldBe( "deprecated" );
+        v["reason"]!.GetValue<string>().ShouldBe( "Buggy." );
+        v["current"]!.GetValue<bool>().ShouldBeFalse();
+        v["consumers"]!.AsArray().ShouldBeEmpty( "X-Consumer doesn't consume Lib.B." );
     }
 }
