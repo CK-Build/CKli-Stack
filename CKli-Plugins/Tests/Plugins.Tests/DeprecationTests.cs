@@ -135,6 +135,36 @@ public class DeprecationTests
         display.ToString().ShouldNotContain( "+deprecated" );
     }
 
+    /// <summary>
+    /// X-Top consumes X-Core and X-Mid, and X-Mid consumes X-Core: X-Top is reached through X-Mid, and both are
+    /// deprecated. X-Top's reason names the whole path, from the nearest release back to the origin.
+    /// </summary>
+    [Test]
+    public async Task a_consumer_that_is_also_a_producer_of_another_consumer_is_deprecated_Async()
+    {
+        using var testEnv = await TestHelper.CKliCreateFakeBuildTestEnvAsync().ConfigureAwait( false );
+        var stack = await testEnv.CreateStackAsync( pluginConfigurationEditor: Helper.ConfigureFakeFeeds ).ConfigureAwait( false );
+        var world = stack.DefaultWorld;
+
+        var rCore = await world.CreateRepoAsync( "X-Core", "v1.0.0" ).ConfigureAwait( false );
+        var rMid = await world.CreateRepoAsync( "X-Mid", "v0.1.0", references: [rCore] ).ConfigureAwait( false );
+        var rTop = await world.CreateRepoAsync( "X-Top", "v0.2.0", references: [rCore, rMid] ).ConfigureAwait( false );
+        // Every repository moves on: the initial versions are no longer the current ones.
+        await TouchDevStableAsync( rCore ).ConfigureAwait( false );
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "publish", "--regular" )).ShouldBeTrue();
+
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, rCore.Root, "version", "deprecate", "v1.0.0", "--days", "30" )).ShouldBeTrue();
+
+        GetTagMessage( rMid, "v0.1.0+deprecated" ).ShouldNotBeNull().ShouldContain( "Reason: Deprecated by X-Core/1.0.0" );
+        GetTagMessage( rTop, "v0.2.0+deprecated" ).ShouldNotBeNull().ShouldContain( "Reason: Deprecated by X-Mid/0.1.0 <- X-Core/1.0.0" );
+    }
+
+    static string? GetTagMessage( FakeBuildRepo repo, string tagName )
+    {
+        using var r = new LibGit2Sharp.Repository( repo.WorkingFolderPath );
+        return r.Tags[tagName]?.Annotation?.Message;
+    }
+
     // The harness commits on "dev/stable": a successful non-CI publication integrates it into "stable"
     // and deletes it, so it may have to be created again.
     static async Task TouchDevStableAsync( FakeBuildRepo repo,
