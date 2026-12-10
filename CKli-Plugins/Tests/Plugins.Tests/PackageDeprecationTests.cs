@@ -169,4 +169,36 @@ public class PackageDeprecationTests
         v["current"]!.GetValue<bool>().ShouldBeFalse();
         v["consumers"]!.AsArray().ShouldBeEmpty( "X-Consumer doesn't consume Lib.B." );
     }
+
+    /// <summary>
+    /// A package that the World doesn't produce is external: its versions come from the NuGet global cache (and the
+    /// World's consumption), with the metadata of their nuspec. Shouldly is restored by this test project.
+    /// </summary>
+    [Test]
+    public async Task package_info_of_an_external_package_Async()
+    {
+        var (testEnv, world, libs, consumer) = await SetupAsync().ConfigureAwait( false );
+        using var _ = testEnv;
+        var display = world.Stack.Screen;
+
+        display.Clear();
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "package", "info", "shouldly" )).ShouldBeTrue();
+        var text = display.ToString();
+        text.ShouldContain( "Package 'Shouldly' is external (the World doesn't produce it)" );
+        text.ShouldContain( "(cached)" );
+
+        var context = world.WorldRoot.SetScreen( new JsonScreen() );
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, context, "package", "info", "Shouldly", "--json" )).ShouldBeTrue();
+        var data = JsonNode.Parse( context.Screen.ToString()! )!["data"]!;
+        data["package"]!.GetValue<string>().ShouldBe( "Shouldly" );
+        var producer = data["producers"]!.AsArray()[0]!;
+        producer["external"]!.GetValue<bool>().ShouldBeTrue();
+        producer["versions"]!.AsArray().ShouldAllBe( v => v!["cached"]!.GetValue<bool>() );
+
+        using( TestHelper.Monitor.CollectTexts( out var logs ) )
+        {
+            (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "package", "info", "No.Such.Package.Anywhere" )).ShouldBeFalse();
+            logs.ShouldContain( l => l.Contains( "Use --feeds to look for it on the World's feeds." ) );
+        }
+    }
 }
