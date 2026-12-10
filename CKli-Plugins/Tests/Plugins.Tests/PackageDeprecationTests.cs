@@ -3,6 +3,7 @@ using CKli;
 using CKli.Core;
 using NUnit.Framework;
 using Shouldly;
+using System.IO;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using static CK.Testing.MonitorTestHelper;
@@ -199,6 +200,36 @@ public class PackageDeprecationTests
         {
             (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "package", "info", "No.Such.Package.Anywhere" )).ShouldBeFalse();
             logs.ShouldContain( l => l.Contains( "Use --feeds to look for it on the World's feeds." ) );
+        }
+    }
+
+    /// <summary>
+    /// An immediate deprecation is cleaned at once: the packages leave the feeds and the "+deprecated" tag records
+    /// it ("Cleaned:"). Then "ckli version cleanup" has nothing to do.
+    /// </summary>
+    [Test]
+    public async Task an_immediate_deprecation_is_cleaned_Async()
+    {
+        var (testEnv, world, libs, consumer) = await SetupAsync().ConfigureAwait( false );
+        using var _ = testEnv;
+        var feeds = Helper.GetFakeFeedPaths( TestHelper.CKliClonedPath.AppendPart( "SetupAsync" ) );
+        Directory.Exists( feeds.NuGetOrgPath.Combine( "lib.b/1.0.1" ) ).ShouldBeTrue();
+
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, libs.Root, "version", "deprecate", "v1.0.1", "-p", "Lib.B", "--days", "30" )).ShouldBeTrue();
+        Directory.Exists( feeds.NuGetOrgPath.Combine( "lib.b/1.0.1" ) ).ShouldBeTrue( "Not expired: nothing is cleaned." );
+        GetTagMessage( libs, "v1.0.1+deprecated" ).ShouldNotBeNull().ShouldNotContain( "Cleaned:" );
+
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, libs.Root, "version", "deprecate", "v1.0.1", "-p", "Lib.B", "--allow-update", "--immediate" )).ShouldBeTrue();
+        Directory.Exists( feeds.NuGetOrgPath.Combine( "lib.b/1.0.1" ) ).ShouldBeFalse();
+        Directory.Exists( feeds.SignatureOSPath.Combine( "lib.b/1.0.1" ) ).ShouldBeFalse();
+        Directory.Exists( feeds.NuGetOrgPath.Combine( "lib.a/1.0.1" ) ).ShouldBeTrue( "Only Lib.B is deprecated." );
+        GetTagMessage( libs, "v1.0.1+deprecated" ).ShouldNotBeNull().ShouldContain( "Cleaned: " );
+        GetTagNames( libs ).ShouldContain( "v1.0.1", "The release is not dead: Lib.A is regular." );
+
+        using( TestHelper.Monitor.CollectTexts( out var logs ) )
+        {
+            (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "version", "cleanup" )).ShouldBeTrue();
+            logs.ShouldContain( "No expired deprecation to clean." );
         }
     }
 }
