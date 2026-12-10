@@ -22,6 +22,25 @@ Remove-Item .PublicStack\CKli-Plugins\CKli.Plugins\CKli.CompiledPlugins.cs
 
 (From the stack root.) Never edit the file, never read it as the reference of a command's shape.
 
+## A command has one scope
+
+**The description of a command starts with its scope**, what the current folder selects (and so does its summary
+when it has one):
+
+| Scope | The command applies to | It gets its repositories with |
+|---|---|---|
+| `[Repo]` | the repository it is run from, and only it | `World.GetCurrentRepo` |
+| `[Folders]` | the repositories below the current folder (the current one when run in a repository), the whole World with `--all` | `World.GetAllDefinedRepo( monitor, context.CurrentDirectory )`, or `( monitor )` with `--all` |
+| `[World]` | the World, whatever the current folder | nothing from the current folder |
+| `[Anywhere]` | no World is needed | — |
+
+- **No flag nor argument changes the scope**, except the `--all` of a `[Folders]` command. A variant with another
+  scope is another command (`version deprecate <version>` is `[Repo]`, `branch deprecate <branch>` is `[World]`).
+- **The scope is where the command starts, not how far its effects reach:** a `build` builds what its repositories
+  need, a deprecation propagates to the consumers.
+- **It is a convention of the descriptions:** nothing in the dispatch depends on it. `CommandDeclarationTests`
+  (`CKli.Core.Tests`) and `CommandScopeTests` (`Plugins.Tests`) check that every command has one.
+
 ## Changing a command
 
 - **Renaming the C# method is safe.** Changing the `CommandPath`, the name or order of a required parameter or an
