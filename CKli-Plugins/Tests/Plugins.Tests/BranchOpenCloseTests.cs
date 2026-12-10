@@ -105,6 +105,35 @@ public class BranchOpenCloseTests
         (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "status" )).ShouldBeTrue( "The World still opens." );
     }
 
+    /// <summary>
+    /// Removing a branch is idempotent: closing or discarding a branch that is not in the branch model (any more)
+    /// succeeds with nothing to do. A name that can't be a branch name is still an error.
+    /// </summary>
+    [Test]
+    public async Task closing_or_discarding_a_branch_that_is_not_opened_succeeds_Async()
+    {
+        using var testEnv = await TestHelper.CKliCreateFakeBuildTestEnvAsync().ConfigureAwait( false );
+        var stack = await testEnv.CreateStackAsync( pluginConfigurationEditor: Helper.ConfigureFakeFeeds ).ConfigureAwait( false );
+        var world = stack.DefaultWorld;
+        await world.CreateRepoAsync( "X-Core", "v1.0.1" ).ConfigureAwait( false );
+
+        using( TestHelper.Monitor.CollectTexts( out var logs ) )
+        {
+            (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "branch", "close", "romeo" )).ShouldBeTrue();
+            logs.ShouldContain( l => l.StartsWith( "Branch 'romeo' is not in the branch model: nothing to close." )
+                                     && l.EndsWith( "Opened branches are 'stable'." ) );
+            (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "branch", "discard", "explo/nope" )).ShouldBeTrue();
+            logs.ShouldContain( l => l.StartsWith( "Branch 'explo/nope' is not in the branch model: nothing to discard." )
+                                     && l.EndsWith( "Opened branches are 'stable'." ) );
+        }
+        using( TestHelper.Monitor.CollectTexts( out var logs ) )
+        {
+            (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "branch", "discard", "romoe" )).ShouldBeFalse();
+            logs.ShouldContain( l => l.StartsWith( "Invalid branch name 'romoe'." ) );
+        }
+        BranchModel( stack ).ShouldBe( """<BranchModel Root="stable" />""" );
+    }
+
     internal static string? BranchModel( FakeBuildStack stack )
     {
         var root = XDocument.Load( stack.StackRoot.AppendPart( StackRepository.PublicStackName ).AppendPart( "Test.xml" ) ).Root!;
