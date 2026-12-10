@@ -1,0 +1,63 @@
+using CK.Core;
+using CKli;
+using CKli.Core;
+using NUnit.Framework;
+using Shouldly;
+using System.Linq;
+using System.Threading.Tasks;
+using static CK.Testing.MonitorTestHelper;
+
+namespace Plugins.Tests;
+
+/// <summary>
+/// "ckli version deprecate dev/mike": every published version of a branch's line, in every repository of the World.
+/// </summary>
+[TestFixture]
+public class BranchDeprecationTests
+{
+    [Test]
+    public async Task deprecating_a_branch_deprecates_its_versions_in_the_World_Async()
+    {
+        using var testEnv = await TestHelper.CKliCreateFakeBuildTestEnvAsync().ConfigureAwait( false );
+        var stack = await testEnv.CreateStackAsync( pluginConfigurationEditor: Helper.ConfigureFakeFeeds ).ConfigureAwait( false );
+        var world = stack.DefaultWorld;
+
+        var core = await world.CreateRepoAsync( "X-Core", "v1.0.0" ).ConfigureAwait( false );
+        var app = await world.CreateRepoAsync( "X-App", "v1.0.0", default, core ).ConfigureAwait( false );
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "branch", "open", "mike", "--link", "Full" )).ShouldBeTrue();
+        TestHelper.TouchAndCommit( core.WorkingFolderPath, branchName: null );
+        TestHelper.TouchAndCommit( app.WorkingFolderPath, branchName: null );
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "publish", "--regular" )).ShouldBeTrue();
+        var coreMike = GetTagNames( core ).Where( t => t.Contains( "-mike" ) ).ToList();
+        var appMike = GetTagNames( app ).Where( t => t.Contains( "-mike" ) ).ToList();
+        coreMike.ShouldNotBeEmpty();
+        appMike.ShouldNotBeEmpty();
+
+        using( TestHelper.Monitor.CollectTexts( out var logs ) )
+        {
+            (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "version", "deprecate", "stable", "--immediate" )).ShouldBeFalse();
+            logs.ShouldContain( l => l.Contains( "is the stable branch" ) );
+        }
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "version", "deprecate", "dev/mike", "--immediate", "--reason", "Abandoned." )).ShouldBeTrue();
+
+        foreach( var r in new[] { core, app } )
+        {
+            var tags = GetTagNames( r );
+            tags.Where( t => t.Contains( "-mike" ) ).ShouldAllBe( t => t.EndsWith( "+deprecated" ), "Every 'mike' version is dead." );
+            tags.ShouldContain( t => t.Contains( "-mike" ) );
+            tags.ShouldContain( "v1.0.0", "The stable versions are not touched." );
+        }
+
+        using( TestHelper.Monitor.CollectTexts( out var logs ) )
+        {
+            (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "version", "deprecate", "mike", "--days", "3" )).ShouldBeTrue();
+            logs.ShouldContain( "No published version of branch 'mike' to deprecate." );
+        }
+    }
+
+    static string[] GetTagNames( FakeBuildRepo repo )
+    {
+        using var r = new LibGit2Sharp.Repository( repo.WorkingFolderPath );
+        return [.. r.Tags.Select( t => t.FriendlyName )];
+    }
+}
