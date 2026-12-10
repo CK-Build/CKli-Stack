@@ -136,6 +136,43 @@ public class NuGetFeedClientTests
     }
 
     /// <summary>
+    /// Deleting is idempotent: a package that is not on the feed is "Absent", a success.
+    /// </summary>
+    [Test]
+    public async Task deleting_a_missing_package_is_a_success_Async()
+    {
+        var feed = CreateLocalFeed( "delete", credentials: new NuGetFeedCredentials( _apiKeySecretKey, null ) );
+        var store = new TestSecretsStore( (_apiKeySecretKey, "the-api-key") );
+        using var client = feed.CreatePushClient( TestHelper.Monitor, store ).ShouldNotBeNull();
+        var v = SVersion.Parse( "1.0.0" );
+
+        (await client.TryDeleteAsync( TestHelper.Monitor, "CK.CanaryPackage", v ).ConfigureAwait( false )).ShouldBe( NuGetDeleteResult.Deleted );
+        (await client.TryDeleteAsync( TestHelper.Monitor, "CK.CanaryPackage", v ).ConfigureAwait( false )).ShouldBe( NuGetDeleteResult.Absent );
+        (await client.DeleteAsync( TestHelper.Monitor, "No.Such.Package", v ).ConfigureAwait( false )).ShouldBeTrue();
+        client.IsThrottled.ShouldBeFalse();
+    }
+
+    /// <summary>
+    /// The failures of a delete request on a remote feed: a 404 means the package is not there (a success),
+    /// a 429 or nuget.org's "403 Quota Exceeded" means "retry later", anything else is an error.
+    /// The messages are the ones HttpClient produces, with or without the status code property.
+    /// </summary>
+    [TestCase( "Response status code does not indicate success: 404 (Not Found).", 404, NuGetDeleteResult.Absent )]
+    [TestCase( "Response status code does not indicate success: 404 (Not Found).", null, NuGetDeleteResult.Absent )]
+    [TestCase( "Response status code does not indicate success: 403 (Quota Exceeded).", 403, NuGetDeleteResult.Throttled )]
+    [TestCase( "Response status code does not indicate success: 403 (Quota Exceeded).", null, NuGetDeleteResult.Throttled )]
+    [TestCase( "Response status code does not indicate success: 429 (Too Many Requests).", 429, NuGetDeleteResult.Throttled )]
+    [TestCase( "Response status code does not indicate success: 403 (Forbidden).", 403, NuGetDeleteResult.Failed )]
+    [TestCase( "Response status code does not indicate success: 401 (Unauthorized).", 401, NuGetDeleteResult.Failed )]
+    [TestCase( "No such host is known.", null, NuGetDeleteResult.Failed )]
+    public void delete_failures_are_classified( string message, int? status, NuGetDeleteResult expected )
+    {
+        var ex = new System.Net.Http.HttpRequestException( message, null, (System.Net.HttpStatusCode?)status );
+        NuGetFeedClient.ClassifyDeleteFailure( ex ).ShouldBe( expected );
+        NuGetFeedClient.ClassifyDeleteFailure( new InvalidOperationException( message ) ).ShouldBe( NuGetDeleteResult.Failed );
+    }
+
+    /// <summary>
     /// Creates a "file://" folder feed seeded with "ck.canarypackage/1.0.0".
     /// </summary>
     static NuGetFeed CreateLocalFeed( string name,

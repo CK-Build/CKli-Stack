@@ -226,11 +226,22 @@ public class PackageDeprecationTests
         var feeds = Helper.GetFakeFeedPaths( TestHelper.CKliClonedPath.AppendPart( "SetupAsync" ) );
         Directory.Exists( feeds.NuGetOrgPath.Combine( "lib.b/1.0.1" ) ).ShouldBeTrue();
 
-        (await CKliCommands.ExecAsync( TestHelper.Monitor, libs.Root, "version", "deprecate", "v1.0.1", "-p", "Lib.B", "--days", "30" )).ShouldBeTrue();
+        using( TestHelper.Monitor.CollectTexts( out var logs ) )
+        {
+            (await CKliCommands.ExecAsync( TestHelper.Monitor, libs.Root, "version", "deprecate", "v1.0.1", "-p", "Lib.B", "--days", "30" )).ShouldBeTrue();
+            logs.ShouldContain( l => l.StartsWith( "Deprecation: " ) && l.Contains( " deprecated, expiring on " ) );
+            logs.ShouldNotContain( l => l.StartsWith( "Cleanup: " ) );
+        }
         Directory.Exists( feeds.NuGetOrgPath.Combine( "lib.b/1.0.1" ) ).ShouldBeTrue( "Not expired: nothing is cleaned." );
         GetTagMessage( libs, "v1.0.1+deprecated" ).ShouldNotBeNull().ShouldNotContain( "Cleaned:" );
 
-        (await CKliCommands.ExecAsync( TestHelper.Monitor, libs.Root, "version", "deprecate", "v1.0.1", "-p", "Lib.B", "--allow-update", "--immediate" )).ShouldBeTrue();
+        using( TestHelper.Monitor.CollectTexts( out var logs ) )
+        {
+            (await CKliCommands.ExecAsync( TestHelper.Monitor, libs.Root, "version", "deprecate", "v1.0.1", "-p", "Lib.B", "--allow-update", "--immediate" )).ShouldBeTrue();
+            // The closing summaries: what has been done and what's left to do.
+            logs.ShouldContain( l => l.StartsWith( "Deprecation: " ) && l.Contains( " deprecated, already expired: their version tags have been removed." ) );
+            logs.ShouldContain( "Cleanup: 1 release(s) cleaned." );
+        }
         Directory.Exists( feeds.NuGetOrgPath.Combine( "lib.b/1.0.1" ) ).ShouldBeFalse();
         Directory.Exists( feeds.SignatureOSPath.Combine( "lib.b/1.0.1" ) ).ShouldBeFalse();
         Directory.Exists( feeds.NuGetOrgPath.Combine( "lib.a/1.0.1" ) ).ShouldBeTrue( "Only Lib.B is deprecated." );
