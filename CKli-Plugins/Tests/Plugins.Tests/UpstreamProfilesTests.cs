@@ -130,7 +130,8 @@ public class UpstreamProfilesTests
         RecordedProfiles( stack ).ShouldBe( [$"""<Profile Version="{refProfile.Version}" />""",
                                              $"""<Profile Branch="alpha" Version="{refProfile.Version}" />"""] );
 
-        (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "branch", "close", "alpha", "--discard" )).ShouldBeTrue();
+        // "branch discard" is a [World] command: it can be run from a repository folder.
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, rApp.Root, "branch", "discard", "alpha" )).ShouldBeTrue();
         RecordedProfiles( stack ).ShouldBe( [$"""<Profile Version="{refProfile.Version}" />"""] );
     }
 

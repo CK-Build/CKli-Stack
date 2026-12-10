@@ -10,7 +10,7 @@ using static CK.Testing.MonitorTestHelper;
 namespace Plugins.Tests;
 
 /// <summary>
-/// "ckli version deprecate dev/mike": every published version of a branch's line, in every repository of the World.
+/// "ckli branch deprecate dev/mike": every published version of a branch's line, in every repository of the World.
 /// </summary>
 [TestFixture]
 public class BranchDeprecationTests
@@ -35,10 +35,11 @@ public class BranchDeprecationTests
 
         using( TestHelper.Monitor.CollectTexts( out var logs ) )
         {
-            (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "version", "deprecate", "stable", "--immediate" )).ShouldBeFalse();
+            (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "branch", "deprecate", "stable", "--immediate" )).ShouldBeFalse();
             logs.ShouldContain( l => l.Contains( "is the stable branch" ) );
         }
-        (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "version", "deprecate", "dev/mike", "--immediate", "--reason", "Abandoned." )).ShouldBeTrue();
+        // A [World] command: the current folder (here, the X-App repository) doesn't matter, X-Core is deprecated too.
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, app.Root, "branch", "deprecate", "dev/mike", "--immediate", "--reason", "Abandoned." )).ShouldBeTrue();
 
         foreach( var r in new[] { core, app } )
         {
@@ -50,8 +51,48 @@ public class BranchDeprecationTests
 
         using( TestHelper.Monitor.CollectTexts( out var logs ) )
         {
-            (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "version", "deprecate", "mike", "--days", "3" )).ShouldBeTrue();
+            (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "branch", "deprecate", "mike", "--days", "3" )).ShouldBeTrue();
             logs.ShouldContain( "No published version of branch 'mike' to deprecate." );
+        }
+        using( TestHelper.Monitor.CollectTexts( out var logs ) )
+        {
+            (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "branch", "deprecate", "no-such-branch", "--days", "3" )).ShouldBeFalse();
+            logs.ShouldContain( l => l.Contains( "Invalid opened branch 'no-such-branch'." ) );
+        }
+    }
+
+    /// <summary>
+    /// "ckli version deprecate" is a [Repo] command: it only takes a version of the repository it is run from.
+    /// </summary>
+    [Test]
+    public async Task version_deprecate_only_takes_a_version_of_the_current_repository_Async()
+    {
+        using var testEnv = await TestHelper.CKliCreateFakeBuildTestEnvAsync().ConfigureAwait( false );
+        var stack = await testEnv.CreateStackAsync( pluginConfigurationEditor: Helper.ConfigureFakeFeeds ).ConfigureAwait( false );
+        var world = stack.DefaultWorld;
+
+        var core = await world.CreateRepoAsync( "X-Core", "v1.0.0" ).ConfigureAwait( false );
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "branch", "open", "mike" )).ShouldBeTrue();
+
+        // Not in a repository.
+        using( TestHelper.Monitor.CollectTexts( out var logs ) )
+        {
+            (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "version", "deprecate", "1.0.0", "--immediate" )).ShouldBeFalse();
+            logs.ShouldContain( l => l.Contains( "'ckli version deprecate' is a [Repo] command" ) && l.Contains( "is the root of World" ) );
+        }
+        // A package instance.
+        using( TestHelper.Monitor.CollectTexts( out var logs ) )
+        {
+            (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "version", "deprecate", "X.Core@1.0.0", "--immediate" )).ShouldBeFalse();
+            logs.ShouldContain( l => l.Contains( "'X.Core@1.0.0' is a package instance, not a version" )
+                                     && l.Contains( "'ckli version deprecate 1.0.0 --package X.Core'" )
+                                     && l.Contains( "'ckli package deprecate X.Core'" ) );
+        }
+        // A branch.
+        using( TestHelper.Monitor.CollectTexts( out var logs ) )
+        {
+            (await CKliCommands.ExecAsync( TestHelper.Monitor, core.Root, "version", "deprecate", "dev/mike", "--immediate" )).ShouldBeFalse();
+            logs.ShouldContain( l => l.Contains( "'dev/mike' is a branch: use 'ckli branch deprecate dev/mike'" ) );
         }
     }
 

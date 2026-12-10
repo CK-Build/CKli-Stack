@@ -409,7 +409,7 @@ public class ProjectMoveTests
     }
 
     /// <summary>
-    /// A branch fake is abandoned when its branch is gone: removed from the branch model ("branch close --discard") AND
+    /// A branch fake is abandoned when its branch is gone: removed from the branch model ("branch discard") AND
     /// its git branches deleted. While the git branches exist, it is pending (another clone may still work on it):
     /// nothing is reported. Once abandoned, "ckli issue --fix" removes it with its local versions, and forgets its
     /// deferred push (it has never been pushed): the next push succeeds.
@@ -427,7 +427,7 @@ public class ProjectMoveTests
         ReadTags( target ).ShouldBe( "local/v2.0.1-sierra.0.ci.1, v2.0.0, v2.0.1+fake" );
 
         (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "branch", "switch", "stable" )).ShouldBeTrue();
-        (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "branch", "close", "sierra", "--discard" )).ShouldBeTrue();
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "branch", "discard", "sierra" )).ShouldBeTrue();
         // The git branches still exist: the fake is pending.
         display.Clear();
         (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "issue" )).ShouldBeTrue();
@@ -470,7 +470,7 @@ public class ProjectMoveTests
         }
 
         (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "branch", "switch", "stable" )).ShouldBeTrue();
-        (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "branch", "close", "sierra", "--discard" )).ShouldBeTrue();
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "branch", "discard", "sierra" )).ShouldBeTrue();
         DeleteBranches( source, "sierra", "dev/sierra" );
         DeleteBranches( target, "sierra", "dev/sierra" );
         // The remote branches still exist: pending.
@@ -505,7 +505,7 @@ public class ProjectMoveTests
         ReadTags( target ).ShouldBe( "v2.0.0, v2.0.1+fake, v2.0.1-sierra.0.ci.1" );
 
         (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "branch", "switch", "stable" )).ShouldBeTrue();
-        (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "branch", "close", "sierra", "--discard" )).ShouldBeTrue();
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "branch", "discard", "sierra" )).ShouldBeTrue();
         DeleteBranches( source, "sierra", "dev/sierra" );
         DeleteBranches( target, "sierra", "dev/sierra" );
         display.Clear();
