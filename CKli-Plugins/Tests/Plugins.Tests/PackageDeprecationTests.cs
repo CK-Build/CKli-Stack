@@ -64,6 +64,12 @@ public class PackageDeprecationTests
         GetTagNames( libs ).ShouldContain( "v1.0.1" );
         GetTagNames( consumer ).ShouldBe( consumerTags, ignoreOrder: true );
 
+        // The packages of the current version can't be deprecated (unless they are tombstones).
+        using( TestHelper.Monitor.CollectTexts( out var logs ) )
+        {
+            (await CKliCommands.ExecAsync( TestHelper.Monitor, libs.Root, "version", "deprecate", "v1.0.2", "-p", "Lib.B", "--days", "30" )).ShouldBeFalse();
+            logs.ShouldContain( l => l.StartsWith( "Version 'v1.0.2' is the current version of 'X-Libs': its package(s) 'Lib.B' cannot be deprecated." ) );
+        }
         // A package that the version didn't produce is an error.
         (await CKliCommands.ExecAsync( TestHelper.Monitor, libs.Root, "version", "deprecate", "v1.0.1", "--package", "Nope", "--days", "30" )).ShouldBeFalse();
         // The same packages again require --allow-update.
@@ -89,7 +95,7 @@ public class PackageDeprecationTests
         using( TestHelper.Monitor.CollectTexts( out var logs ) )
         {
             (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "package", "deprecate", "Lib.B", "--days", "30" )).ShouldBeTrue();
-            logs.ShouldContain( "Skipping 'v1.0.2': it is the current version of 'X-Libs'." );
+            logs.ShouldContain( "Skipping 'v1.0.2': it is the current version of 'X-Libs' and 'Lib.B' is not a tombstone." );
             logs.ShouldContain( "Version tag 'v1.0.1+deprecated' has been created in 'X-Libs'." );
         }
         GetTagMessage( libs, "v1.0.1+deprecated" ).ShouldNotBeNull().ShouldContain( "Packages: Lib.B" );
