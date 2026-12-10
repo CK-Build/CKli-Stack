@@ -70,7 +70,9 @@ public class DeprecatedTagInfoTests
     {
         var partial = new DeprecatedTagInfo( _content, [new DeprecationEntry( _past, 0, "Gone.", ["Lib.A"] )] );
         partial.IsDeprecated( "Lib.A" ).ShouldBeTrue();
-        partial.IsDead( "Lib.A" ).ShouldBeTrue();
+        partial.IsExpired( "Lib.A" ).ShouldBeTrue();
+        partial.IsExpiring( "Lib.A" ).ShouldBeTrue( "Expired but not cleaned: still alive." );
+        partial.IsDead( "Lib.A" ).ShouldBeFalse();
         partial.IsDeprecated( "Lib.B" ).ShouldBeFalse();
         partial.GetExpiration( "Lib.B" ).ShouldBeNull();
         partial.IsWholeRelease.ShouldBeFalse();
@@ -84,6 +86,7 @@ public class DeprecatedTagInfoTests
         whole.Entries.Length.ShouldBe( 3 );
         whole.GetExpiration( "Lib.B" ).ShouldBe( _past );
         whole.HasExpired.ShouldBeTrue();
+        whole.IsDeadRelease.ShouldBeFalse( "Not cleaned." );
 
         // SetEntry replaces the entry that covers the same packages.
         var updated = whole.SetEntry( new DeprecationEntry( _future, 30, "Postponed.", ["Lib.A"] ) );
@@ -92,6 +95,39 @@ public class DeprecatedTagInfoTests
         updated.GetExpiration( "Lib.A" ).ShouldBe( _past, "The whole release entry still covers it." );
     }
 
+    /// <summary>
+    /// An expired entry is dead once cleaned: the "Cleaned:" line, with the targets that kept the packages ("Kept:").
+    /// </summary>
+    [Test]
+    public void cleaned_entries_are_dead_and_round_trip()
+    {
+        var cleaned = new DeprecationEntry( _past, 0, "Gone.", ["Lib.A"] ).WithCleaned( _past, ["nuget.org"] );
+        cleaned.IsDead.ShouldBeTrue();
+        cleaned.IsExpiring.ShouldBeFalse();
+        var info = new DeprecatedTagInfo( _content, [cleaned, new DeprecationEntry( _past, 0, "Now." ).WithCleaned( _past )] );
+        info.IsDead( "Lib.A" ).ShouldBeTrue();
+        info.IsDeadRelease.ShouldBeTrue();
+        var text = info.ToString();
+        text.ShouldBe( """
+            Reason: Gone.
+            Expiration: 2020-01-01 (0 days)
+            Packages: Lib.A
+            Cleaned: 2020-01-01
+            Kept: nuget.org
+            Reason: Now.
+            Expiration: 2020-01-01 (0 days)
+            Cleaned: 2020-01-01
+
+            """.ReplaceLineEndings() + _content.ToString() );
+        DeprecatedTagInfo.TryParse( text, out var back ).ShouldBeTrue();
+        back.Entries.ShouldBe( info.Entries );
+
+        // A cleaned entry that has not expired (its expiration has been postponed) is not dead.
+        new DeprecationEntry( _future, 30, "Later." ).WithCleaned( _past ).IsDead.ShouldBeFalse();
+    }
+
+    [TestCase( "Reason: R\nExpiration: 2020-01-01 (0 days)\nCleaned: \n1 Consumed Packages: Dep@1.0.0\n3 Produced Packages: Lib.A, Lib.B, Lib.C\n0 Asset Files: \n" )]
+    [TestCase( "Reason: R\nExpiration: 2020-01-01 (0 days)\nCleaned: 2020-01-01\nKept: \n1 Consumed Packages: Dep@1.0.0\n3 Produced Packages: Lib.A, Lib.B, Lib.C\n0 Asset Files: \n" )]
     [TestCase( "Reason: R\nExpiration: 2999-01-01 (30 days)\nPackages: \n1 Consumed Packages: Dep@1.0.0\n3 Produced Packages: Lib.A, Lib.B, Lib.C\n0 Asset Files: \n" )]
     [TestCase( "1 Consumed Packages: Dep@1.0.0\n3 Produced Packages: Lib.A, Lib.B, Lib.C\n0 Asset Files: \n" )]
     [TestCase( "Reason: R\nExpiration: 2999-01-01 (-1 days)\n1 Consumed Packages: Dep@1.0.0\n3 Produced Packages: Lib.A, Lib.B, Lib.C\n0 Asset Files: \n" )]
