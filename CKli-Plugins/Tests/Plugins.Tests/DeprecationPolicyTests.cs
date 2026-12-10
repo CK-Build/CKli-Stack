@@ -117,6 +117,56 @@ public class DeprecationPolicyTests
         }
     }
 
+    /// <summary>
+    /// A version that a living release consumes is kept: deprecating it would propagate to that release. Once the
+    /// consumer moves on (and its own older build is selected), the version is selected too.
+    /// </summary>
+    [Test]
+    public async Task a_version_consumed_by_a_living_release_is_kept_Async()
+    {
+        var (testEnv, world, core) = await SetupAsync().ConfigureAwait( false );
+        using var _ = testEnv;
+        // A build always moves a consumer to the latest version of the World: X-App's CI releases are tagged by hand,
+        // its only one consuming X-Core's older CI build.
+        var app = await world.CreateRepoAsync( "X-App", "v0.1.0" ).ConfigureAwait( false );
+        TagCIRelease( app, "v0.1.1--ci.1", "X.Core@1.0.1--ci.1" );
+
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "plugin", "set", "KeepLastCICount", "1" )).ShouldBeTrue();
+        using( TestHelper.Monitor.CollectTexts( out var logs ) )
+        {
+            (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "version", "cleanup", "--dry-run" )).ShouldBeTrue();
+            logs.ShouldContain( "The deprecation policy selects no version.", "X-App's last CI build is kept, and it consumes X-Core's ci.1." );
+        }
+
+        // X-App moves on: its older build is selected, and so is X-Core's ci.1.
+        TagCIRelease( app, "v0.1.1--ci.2", "X.Core@1.0.1--ci.2" );
+        using( TestHelper.Monitor.CollectTexts( out var logs ) )
+        {
+            (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "version", "cleanup", "--dry-run" )).ShouldBeTrue();
+            logs.ShouldContain( l => l.StartsWith( "The deprecation policy would deprecate 2 version(s)" )
+                                     && l.Contains( "X-Core/v1.0.1--ci.1: Deprecation policy: older CI build." )
+                                     && l.Contains( "X-App/v0.1.1--ci.1: Deprecation policy: older CI build." ) );
+        }
+    }
+
+    // A published CI release of the default project of the repository, on a new commit.
+    static void TagCIRelease( FakeBuildRepo repo, string tagName, string consumed )
+    {
+        TestHelper.TouchAndCommit( repo.WorkingFolderPath, branchName: null );
+        using var r = new LibGit2Sharp.Repository( repo.WorkingFolderPath );
+        var produced = repo.RepositoryName.Replace( '-', '.' );
+        r.Tags.Add( tagName,
+                    r.Head.Tip,
+                    new LibGit2Sharp.Signature( "Test", "test@test.org", System.DateTimeOffset.UtcNow ),
+                    $"1 Consumed Packages: {consumed}\n1 Produced Packages: {produced}\n0 Asset Files: \n" );
+    }
+
+    static string? GetTagMessage( FakeBuildRepo repo, string tagName )
+    {
+        using var r = new LibGit2Sharp.Repository( repo.WorkingFolderPath );
+        return r.Tags[tagName]?.Annotation?.Message;
+    }
+
     static string[] GetTagNames( FakeBuildRepo repo )
     {
         using var r = new LibGit2Sharp.Repository( repo.WorkingFolderPath );
