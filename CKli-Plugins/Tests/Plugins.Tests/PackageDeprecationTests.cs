@@ -240,7 +240,11 @@ public class PackageDeprecationTests
             (await CKliCommands.ExecAsync( TestHelper.Monitor, libs.Root, "version", "deprecate", "v1.0.1", "-p", "Lib.B", "--allow-update", "--immediate" )).ShouldBeTrue();
             // The closing summaries: what has been done and what's left to do.
             logs.ShouldContain( l => l.StartsWith( "Deprecation: " ) && l.Contains( " deprecated, already expired: their version tags have been removed." ) );
+            // The releases are listed per repository by the summary.
+            logs.ShouldContain( l => l.StartsWith( "Deprecation: " ) && l.ReplaceLineEndings( "\n" ).Contains( "\n  X-Libs: v1.0.1 (Lib.B)" ) );
             logs.ShouldContain( "Cleanup: 1 release(s) cleaned." );
+            // One line per cleaned release names its packages and the feeds they left.
+            logs.ShouldContain( "Cleaned 'X-Libs/v1.0.1': package(s) Lib.B removed from NuGet, Signature-OpenSource." );
         }
         Directory.Exists( feeds.NuGetOrgPath.Combine( "lib.b/1.0.1" ) ).ShouldBeFalse();
         Directory.Exists( feeds.SignatureOSPath.Combine( "lib.b/1.0.1" ) ).ShouldBeFalse();
@@ -273,9 +277,14 @@ public class PackageDeprecationTests
             (await CKliCommands.ExecAsync( TestHelper.Monitor, libs.Root, "version", "deprecate", "v1.0.1", "--immediate", "--dry-run" )).ShouldBeTrue();
             logs.ShouldContain( "Would create 'v1.0.1+deprecated' in 'X-Libs' (expired: its version tags would be removed)." );
             logs.ShouldContain( l => l.StartsWith( "Would create '" ) && l.Contains( "+deprecated' in 'X-Consumer'" ), "The propagation reaches the consumer." );
-            logs.ShouldContain( l => l.StartsWith( "Dry run: " )
-                                     && l.Contains( " in 2 repositories would be deprecated, already expired: " )
-                                     && l.EndsWith( "Nothing has been changed." ) );
+            // The summary groups the releases per repository, counts the package versions that would leave the feeds
+            // and lists the published profiles that would be removed.
+            var summary = logs.Single( l => l.StartsWith( "Dry run: " ) ).ReplaceLineEndings( "\n" );
+            summary.ShouldStartWith( "Dry run: 2 release(s) in 2 repositories would be deprecated, already expired: their version tags would be removed.\n" );
+            summary.ShouldContain( "\n  X-Consumer: v0.1.1\n  X-Libs: v1.0.1\n" );
+            summary.ShouldContain( "\n  - 12 package version(s) would be removed from NuGet, Signature-OpenSource now.\n" );
+            summary.ShouldMatch( @"\n  - 1 published profile\(s\) would be removed: v\d{4}\.\d{1,2}\.\d{1,2}\.\n" );
+            summary.ShouldEndWith( "Nothing has been changed." );
             logs.ShouldNotContain( l => l.StartsWith( "Cleanup: " ) );
         }
         GetTagNames( libs ).ShouldBe( libsTags, ignoreOrder: true );
