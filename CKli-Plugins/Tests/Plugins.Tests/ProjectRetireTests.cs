@@ -242,6 +242,12 @@ public class ProjectRetireTests
         withTombstone.Tombstones.ShouldBe( ["Lib.B"] );
         withTombstone.IsTombstone( "Lib.A" ).ShouldBeFalse();
         withTombstone.Retired.Select( r => r.ToString() ).ShouldBe( ["Lib.B@2.0.0"] );
+        // The local profile, written by the build of the publication, knows them as the publication does.
+        var localPath = stack.StackRoot.AppendPart( CKli.Core.StackRepository.PublicStackName ).Combine( "$Local/LocalProfile.json" );
+        var local = CK.Packaging.Abstractions.PublishedProfile.Parse( File.ReadAllBytes( localPath ) );
+        local.ProducedPackages.Values.Select( p => p.ToString() ).Order().ShouldBe( withTombstone.ProducedPackages.Values.Select( p => p.ToString() ).Order() );
+        local.Tombstones.ShouldBe( ["Lib.B"] );
+        local.Retired.Select( r => r.ToString() ).ShouldBe( ["Lib.B@2.0.0"] );
 
         // The tombstone project is removed: the next profile doesn't produce it but still knows it is retired.
         (await CKliCommands.ExecAsync( TestHelper.Monitor, repo.Root, "issue", "--fix" )).ShouldBeTrue();
@@ -252,6 +258,9 @@ public class ProjectRetireTests
         after.ProducedPackages.ContainsKey( "Lib.B" ).ShouldBeFalse();
         after.Tombstones.ShouldBeEmpty();
         after.Retired.Select( r => r.ToString() ).ShouldBe( ["Lib.B@2.0.0"] );
+        local = CK.Packaging.Abstractions.PublishedProfile.Parse( File.ReadAllBytes( localPath ) );
+        local.Tombstones.ShouldBeEmpty();
+        local.Retired.Select( r => r.ToString() ).ShouldBe( ["Lib.B@2.0.0"], "The retired packages of the previous publications." );
 
         // Lib.B is reborn: it leaves the retired packages.
         var root = repo.WorkingFolderPath;

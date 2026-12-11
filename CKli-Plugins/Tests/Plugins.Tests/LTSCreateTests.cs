@@ -398,6 +398,9 @@ public class LTSCreateTests
             var ltsPublished = StackFolder( stack ).AppendPart( "@net8" ).AppendPart( "Published" );
             publish.PublishedFolder.RootPath.ShouldBe( Path.GetFullPath( ltsPublished ) + Path.DirectorySeparatorChar );
             new PublishedFolder( ltsPublished ).Profiles.Count().ShouldBe( 1, "The default World's profile has moved to the LTS World." );
+            // Its local profile is in its own local data folder.
+            Path.GetFullPath( publish.LocalProfilePath ).ShouldBe( Path.GetFullPath( StackFolder( stack ).Combine( "$Local/@net8/LocalProfile.json" ) ) );
+            Path.GetFullPath( publish.LocalProfilePath ).ShouldBe( Path.GetFullPath( CK.Packaging.Abstractions.StackLayout.GetLocalProfilePath( StackFolder( stack ), "@net8" ) ) );
         }
         // The default World's folder is empty, but it has its index.
         var emptied = new PublishedFolder( defaultPublished );
