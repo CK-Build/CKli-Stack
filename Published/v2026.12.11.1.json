@@ -1,0 +1,123 @@
+{
+  "StackUrl": "https://github.com/CK-Build/CKli-Stack",
+  "World": "CKli",
+  "Version": "2026.12.11.1",
+  "IsDeprecated": false,
+  "Repositories": [
+    {
+      "Url": "https://github.com/CK-Build/CK-Packaging-Abstractions",
+      "Id": "vrMwUgF2Bxg",
+      "Packages": [
+        "CK.Packaging.Abstractions@0.7.0"
+      ]
+    },
+    {
+      "Url": "https://github.com/CK-Build/CK-SVersion",
+      "Id": "5PdnnYUXbKg",
+      "Packages": [
+        "CK.SVersion@0.3.0"
+      ]
+    },
+    {
+      "Url": "https://github.com/CK-Build/CKli",
+      "Id": "T-ALflSvj28",
+      "Packages": [
+        "CKli@0.69.0",
+        "CKli.ArtifactHandler.Plugin@0.69.0",
+        "CKli.BranchModel.Plugin@0.69.0",
+        "CKli.Build.Plugin@0.69.0",
+        "CKli.Build.Plugin.Testing@0.69.0",
+        "CKli.CommonFiles.Plugin@0.69.0",
+        "CKli.Core@0.69.0",
+        "CKli.HotZone.Plugin@0.69.0",
+        "CKli.Loader@0.69.0",
+        "CKli.Migration.Plugin@0.69.0",
+        "CKli.Plugins.Core@0.69.0",
+        "CKli.Publish.Plugin@0.69.0",
+        "CKli.ShallowSolution.Plugin@0.69.0",
+        "CKli.Testing@0.69.0",
+        "CKli.VersionTag.Plugin@0.69.0"
+      ]
+    }
+  ],
+  "DirectDependencies": [
+    "CK.CanaryPackage@1.0.0",
+    "CK.Monitoring@28.0.0",
+    "CK.PerfectEvent@30.0.0",
+    "CK.Testing.NUnit@18.0.0",
+    "DotNet.ReproducibleBuilds@1.2.39",
+    "LibGit2Sharp@0.32.0",
+    "Microsoft.Extensions.Configuration.UserSecrets@10.0.14",
+    "Microsoft.NET.Test.Sdk@18.11.0",
+    "NuGet.Credentials@7.9.0",
+    "NUnit3TestAdapter@6.3.1"
+  ],
+  "TransitiveDependencies": {
+    "Regular": [
+      "CK.ActivityMonitor@28.0.0",
+      "CK.ActivityMonitor.SimpleSender@28.0.0",
+      "CK.Core@27.0.0",
+      "CK.Testing@18.0.0",
+      "CommunityToolkit.HighPerformance@8.4.2",
+      "DiffEngine@11.3.0",
+      "EmptyFiles@4.4.0",
+      "LibGit2Sharp.NativeBinaries@2.0.324",
+      "Microsoft.ApplicationInsights@2.23.0",
+      "Microsoft.CodeCoverage@18.11.0",
+      "Microsoft.Extensions.Configuration@10.0.14",
+      "Microsoft.Extensions.Configuration.Abstractions@10.0.14",
+      "Microsoft.Extensions.Configuration.FileExtensions@10.0.14",
+      "Microsoft.Extensions.Configuration.Json@10.0.14",
+      "Microsoft.Extensions.DependencyInjection.Abstractions@10.0.14",
+      "Microsoft.Extensions.DependencyModel@8.0.2",
+      "Microsoft.Extensions.FileProviders.Abstractions@10.0.14",
+      "Microsoft.Extensions.FileProviders.Physical@10.0.14",
+      "Microsoft.Extensions.FileSystemGlobbing@10.0.14",
+      "Microsoft.Extensions.Primitives@10.0.14",
+      "Microsoft.IO.RecyclableMemoryStream@4.0.1",
+      "Microsoft.Testing.Extensions.Telemetry@2.4.1",
+      "Microsoft.Testing.Extensions.TrxReport.Abstractions@2.4.1",
+      "Microsoft.Testing.Extensions.VSTestBridge@2.4.1",
+      "Microsoft.Testing.Platform@2.4.1",
+      "Microsoft.Testing.Platform.MSBuild@2.4.1",
+      "Microsoft.TestPlatform.AdapterUtilities@18.10.1",
+      "Microsoft.TestPlatform.ObjectModel@18.11.0",
+      "Microsoft.TestPlatform.TestHost@18.11.0",
+      "Newtonsoft.Json@13.0.3",
+      "NuGet.Common@7.9.0",
+      "NuGet.Configuration@7.9.0",
+      "NuGet.Frameworks@7.9.0",
+      "NuGet.Packaging@7.9.0",
+      "NuGet.Protocol@7.9.0",
+      "NuGet.Versioning@7.9.0",
+      "NUnit@5.0.0",
+      "Shouldly@4.3.0",
+      "System.CodeDom@6.0.0",
+      "System.Management@6.0.1",
+      "System.Security.Cryptography.Pkcs@8.0.1",
+      "System.Security.Cryptography.ProtectedData@8.0.0"
+    ],
+    "Ambiguous": []
+  },
+  "Feeds": [
+    {
+      "Name": "NuGet",
+      "Url": "https://api.nuget.org/v3/index.json",
+      "PushQualityFilter": "[papa,stable]",
+      "SecretKey": "NUGET_ORG_PUSH_API_KEY"
+    },
+    {
+      "Name": "Signature-OpenSource",
+      "Url": "https://pkgs.dev.azure.com/Signature-OpenSource/Feeds/_packaging/NetCore3/nuget/v3/index.json",
+      "PushQualityFilter": "[explo,stable],AllowCI",
+      "SecretKey": "AZURE_FEED_SIGNATURE_OPENSOURCE_PAT"
+    }
+  ],
+  "Upstreams": [
+    {
+      "StackUrl": "https://github.com/signature-opensource/CK-Stack",
+      "World": "CK",
+      "Version": "2026.12.9"
+    }
+  ]
+}
