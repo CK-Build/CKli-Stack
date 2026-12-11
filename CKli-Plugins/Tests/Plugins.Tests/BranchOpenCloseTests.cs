@@ -66,6 +66,34 @@ public class BranchOpenCloseTests
     }
 
     /// <summary>
+    /// The parent of an "explo/" branch defaults to the currently checked out branch: a "dev/" branch stands for its
+    /// base branch ("dev/stable" is "stable"), it is not rejected as "not an opened branch".
+    /// </summary>
+    [Test]
+    public async Task branch_open_explo_from_a_dev_branch_uses_its_base_as_the_parent_Async()
+    {
+        using var testEnv = await TestHelper.CKliCreateFakeBuildTestEnvAsync().ConfigureAwait( false );
+        var stack = await testEnv.CreateStackAsync( pluginConfigurationEditor: Helper.ConfigureFakeFeeds ).ConfigureAwait( false );
+        var world = stack.DefaultWorld;
+
+        var r = await world.CreateRepoAsync( "X-Core", "v1.0.1" ).ConfigureAwait( false );
+        using( var git = new LibGit2Sharp.Repository( r.WorkingFolderPath ) )
+        {
+            var dev = git.Branches["dev/stable"] ?? git.Branches.Add( "dev/stable", git.Branches["stable"].Tip );
+            LibGit2Sharp.Commands.Checkout( git, dev );
+        }
+        TestHelper.TouchAndCommit( r.WorkingFolderPath, branchName: null, fileName: "OnDev.txt", fileContent: _ => "Work in progress." );
+
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, r.Root, "branch", "open", "explo/spike" )).ShouldBeTrue();
+
+        BranchModel( stack ).ShouldBe( """
+            <BranchModel Root="stable">
+              <Explo Name="explo/spike" Link="Full" Parent="stable" />
+            </BranchModel>
+            """ );
+    }
+
+    /// <summary>
     /// A branch is closed by integrating it in the "dev/" branch of its closest OPEN PARENT branch: the parent's base
     /// branch only moves when its "dev/" branch is integrated. The closest existing branch is looked for from the
     /// parent: from the branch being closed, which exists, it would answer the branch itself.

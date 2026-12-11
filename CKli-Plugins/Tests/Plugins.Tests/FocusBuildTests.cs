@@ -20,6 +20,47 @@ namespace Plugins.Tests;
 public class FocusBuildTests
 {
     /// <summary>
+    /// A root "+fake" of an upstream on its "dev/stable" only (integrated, not released yet): the regular branch of
+    /// the upstream doesn't contain the base of its hot zone. A regular build from the consumer (the upstream is not a
+    /// pivot) used to read it from its regular branch and failed ("Unable to get tag commit tree"): it is read from
+    /// its "dev/" branch, as a build from the World root does.
+    /// </summary>
+    [Test]
+    public async Task an_upstream_whose_regular_branch_misses_its_root_fake_is_read_from_dev_Async()
+    {
+        using var testEnv = await TestHelper.CKliCreateFakeBuildTestEnvAsync().ConfigureAwait( false );
+        var stack = await testEnv.CreateStackAsync( pluginConfigurationEditor: Helper.ConfigureFakeFeeds ).ConfigureAwait( false );
+        var world = stack.DefaultWorld;
+
+        var rUp = await world.CreateRepoAsync( "X-Up", "v1.0.0" ).ConfigureAwait( false );
+        var rPivot = await world.CreateRepoAsync( "X-Pivot", "v1.0.0", references: [rUp] ).ConfigureAwait( false );
+        // A regular publication integrates the "dev/stable" branches: "stable" carries the code.
+        TestHelper.TouchAndCommit( rUp.WorkingFolderPath, branchName: null );
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "publish", "--regular" )).ShouldBeTrue();
+        using( var e = rUp.CreateEditor() )
+        {
+            e.GitRepository.Repository.Branches["stable"].Tip.Tree["X-Up.slnx"].ShouldNotBeNull();
+        }
+        // The root "+fake" is on a new commit of "dev/stable" only.
+        using( var e = rUp.CreateEditor() )
+        {
+            var git = e.GitRepository.Repository;
+            var stable = git.Branches["stable"];
+            var sig = new LibGit2Sharp.Signature( "CKli.Testing", "none", System.DateTimeOffset.Now );
+            var c = git.ObjectDatabase.CreateCommit( sig, sig, "Retirement (root fake).", stable.Tip.Tree, [stable.Tip], prettifyMessage: false );
+            git.Branches.Add( "dev/stable", c, allowOverwrite: true );
+            git.Tags.Add( "v5.0.0+fake", c, sig, "Fake." );
+            git.Branches["stable"].Tip.Sha.ShouldNotBe( c.Sha );
+        }
+
+        stack.Screen.Clear();
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, rPivot.Root, "build", "--regular", "--dry-run" )).ShouldBeTrue();
+        stack.Screen.ToString().ShouldContain( "v5.0.0" );
+
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "build", "--regular", "--dry-run" )).ShouldBeTrue();
+    }
+
+    /// <summary>
     /// X-Up is modified. X-Pivot and X-Sibling consume it, X-Other is unrelated and modified too.
     /// <list type="bullet">
     ///   <item>"build" from X-Pivot: X-Up is skipped, so nothing is built.</item>

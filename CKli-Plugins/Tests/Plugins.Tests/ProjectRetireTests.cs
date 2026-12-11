@@ -220,6 +220,62 @@ public class ProjectRetireTests
     }
 
     /// <summary>
+    /// The published profile says which of its packages are tombstones, and every later profile keeps the retired
+    /// package with its tombstone version, until the package is produced again.
+    /// </summary>
+    [Test]
+    public async Task the_published_profiles_know_the_tombstones_and_the_retired_packages_Async()
+    {
+        using var testEnv = await TestHelper.CKliCreateFakeBuildTestEnvAsync().ConfigureAwait( false );
+        var stack = await testEnv.CreateStackAsync( pluginConfigurationEditor: Helper.ConfigureFakeFeeds ).ConfigureAwait( false );
+        var repo = await stack.DefaultWorld.CreateRepoAsync( "X-Libs", "v1.0.0" ).ConfigureAwait( false );
+        await AddLibrariesAsync( repo ).ConfigureAwait( false );
+
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, repo.Root, "project", "retire", "Lib.B", "--reason", "Obsolete." )).ShouldBeTrue();
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, repo.Root, "commit", "Lib.B is retired." )).ShouldBeTrue();
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, repo.Root, "publish", "--regular" )).ShouldBeTrue();
+
+        var folder = new CKli.Publish.Plugin.PublishedFolder( stack.StackRoot.AppendPart( CKli.Core.StackRepository.PublicStackName )
+                                                                             .AppendPart( "Published" ) );
+        var withTombstone = folder.Profiles.First();
+        withTombstone.ProducedPackages["Lib.B"].Version.ToString().ShouldBe( "2.0.0" );
+        withTombstone.Tombstones.ShouldBe( ["Lib.B"] );
+        withTombstone.IsTombstone( "Lib.A" ).ShouldBeFalse();
+        withTombstone.Retired.Select( r => r.ToString() ).ShouldBe( ["Lib.B@2.0.0"] );
+
+        // The tombstone project is removed: the next profile doesn't produce it but still knows it is retired.
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, repo.Root, "issue", "--fix" )).ShouldBeTrue();
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, repo.Root, "publish", "--regular" )).ShouldBeTrue();
+        folder.Reload();
+        var after = folder.Profiles.First();
+        after.Version.ShouldBeGreaterThan( withTombstone.Version );
+        after.ProducedPackages.ContainsKey( "Lib.B" ).ShouldBeFalse();
+        after.Tombstones.ShouldBeEmpty();
+        after.Retired.Select( r => r.ToString() ).ShouldBe( ["Lib.B@2.0.0"] );
+
+        // Lib.B is reborn: it leaves the retired packages.
+        var root = repo.WorkingFolderPath;
+        Directory.CreateDirectory( root.AppendPart( "Lib.B" ) );
+        File.WriteAllText( root.Combine( "Lib.B/Lib.B.csproj" ), """
+            <Project Sdk="Microsoft.NET.Sdk">
+                <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
+            </Project>
+            """ );
+        var slnx = root.AppendPart( repo.SolutionFileName );
+        File.WriteAllText( slnx, File.ReadAllText( slnx ).Replace( "</Solution>", """
+                <Project Path="Lib.B/Lib.B.csproj" />
+            </Solution>
+            """ ) );
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, repo.Root, "commit", "Lib.B is back." )).ShouldBeTrue();
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, repo.Root, "publish", "--regular" )).ShouldBeTrue();
+        folder.Reload();
+        var reborn = folder.Profiles.First();
+        reborn.ProducedPackages.ContainsKey( "Lib.B" ).ShouldBeTrue();
+        reborn.Tombstones.ShouldBeEmpty();
+        reborn.Retired.ShouldBeEmpty();
+    }
+
+    /// <summary>
     /// The stable versions of a package published before its retirement are not its tombstone: the tombstone is
     /// published only by a stable version built from it. Until then, the root branch keeps it and builds it.
     /// </summary>

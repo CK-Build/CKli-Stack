@@ -135,6 +135,55 @@ public class UpstreamProfilesTests
         RecordedProfiles( stack ).ShouldBe( [$"""<Profile Version="{refProfile.Version}" />"""] );
     }
 
+    /// <summary>
+    /// A root "ckonf.json" whose "$configurator" names a World Reference: "deps update" writes the profile chosen for
+    /// it (only the Version string changes, the comments stay), a second run changes nothing, a key naming another
+    /// World is left alone, and a regular build refuses a Version that differs from the recorded profile.
+    /// </summary>
+    [Test]
+    public async Task deps_update_writes_the_configurator_Version_and_a_regular_build_checks_it_Async()
+    {
+        using var testEnv = await TestHelper.CKliCreateFakeBuildTestEnvAsync().ConfigureAwait( false );
+        var (refStack, stack, rApp, refProfile) = await ArrangeAsync( testEnv ).ConfigureAwait( false );
+        var world = stack.DefaultWorld;
+        var refUrl = refStack.Remotes.StackUri.ToString().TrimEnd( '/' );
+        var rOther = await world.CreateRepoAsync( "X-Other", "v0.1.0" ).ConfigureAwait( false );
+
+        static string CKonf( string world, string version ) => $$"""
+            {
+              // The catalog of the solution.
+              "$configurator": { "World": "{{world}}", "Version": "{{version}}" },
+              "Domain": "X"
+            }
+            """;
+        TestHelper.TouchAndCommit( rApp.WorkingFolderPath, branchName: null, fileName: "ckonf.json", fileContent: _ => CKonf( refUrl + ".git", "2020.1.1" ) );
+        TestHelper.TouchAndCommit( rOther.WorkingFolderPath, branchName: null, fileName: "ckonf.json", fileContent: _ => CKonf( "https://github.com/Some/Other-Stack", "2020.1.1" ) );
+
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "deps", "update", "--all" )).ShouldBeTrue();
+        CKonfOf( rApp, "dev/stable" ).ShouldBe( CKonf( refUrl + ".git", refProfile.Version.ToString() ) );
+        CKonfOf( rOther, "dev/stable" ).ShouldBe( CKonf( "https://github.com/Some/Other-Stack", "2020.1.1" ), "Another World is left alone." );
+
+        var refs = GetRefs( rApp );
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "deps", "update", "--all" )).ShouldBeTrue();
+        GetRefs( rApp ).ShouldBe( refs, "Nothing to change: no commit." );
+
+        // The Version is changed by hand: a regular build refuses it, a CI build doesn't check.
+        TestHelper.TouchAndCommit( rApp.WorkingFolderPath, branchName: "dev/stable", fileName: "ckonf.json", fileContent: _ => CKonf( refUrl, "2020.1.1" ) );
+        using( TestHelper.Monitor.CollectTexts( out var logs ) )
+        {
+            (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "build", "--regular" )).ShouldBeFalse();
+            logs.ShouldContain( l => l.Contains( $"doesn't name the recorded profile 'v{refProfile.Version}'" )
+                                     && l.Contains( "'X-App/ckonf.json' names '2020.1.1'." ) );
+        }
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "build" )).ShouldBeTrue();
+    }
+
+    static string? CKonfOf( FakeBuildRepo r, string branch )
+    {
+        using var e = r.CreateEditor();
+        return (e.GitRepository.Repository.Branches[branch]?.Tip["ckonf.json"]?.Target as LibGit2Sharp.Blob)?.GetContentText();
+    }
+
     static List<PublishedProfile> PublishedProfiles( FakeBuildStack stack )
     {
         var folder = stack.StackRoot.AppendPart( StackRepository.PublicStackName ).AppendPart( "Published" );
