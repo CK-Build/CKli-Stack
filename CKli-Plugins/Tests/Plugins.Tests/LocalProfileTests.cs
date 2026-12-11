@@ -2,7 +2,10 @@ using CK.Core;
 using CK.Monitoring;
 using CK.Packaging.Abstractions;
 using CKli;
+using CKli.BranchModel.Plugin;
 using CKli.Build.Plugin.Testing;
+using CKli.Core;
+using CKli.Publish.Plugin;
 using NUnit.Framework;
 using Shouldly;
 using System;
@@ -41,7 +44,8 @@ public class LocalProfileTests
         var profile = ReadLocalProfile( stack );
         profile.Version.Date.ShouldBe( DateOnly.FromDateTime( DateTime.UtcNow ) );
         profile.Version.ExploratoryName.ToString().ShouldBe( "local" );
-        profile.Version.ToString().ShouldEndWith( "-0.local" );
+        profile.Version.CINumber.ShouldBe( 0, "The first local profile of the day." );
+        profile.Version.ToString().ShouldEndWith( "-0.local.0.ci.0" );
         profile.World.IsDefaultWorld.ShouldBeTrue();
 
         profile.ProducedPackages.Keys.Order().ShouldBe( ["X.Down", "X.Other", "X.Sibling", "X.Up"] );
@@ -94,8 +98,9 @@ public class LocalProfileTests
     }
 
     /// <summary>
-    /// A failed build doesn't touch the local profile: it still describes the last successful build. The next
-    /// successful build updates it.
+    /// A failed build doesn't touch the local profile: it still describes the last successful build, and it doesn't
+    /// consume a version. The next successful build updates it, with the next version of the day (a version names
+    /// one content).
     /// </summary>
     [Test]
     public async Task a_failed_build_leaves_the_local_profile_as_it_is_Async()
@@ -118,7 +123,76 @@ public class LocalProfileTests
         rSibling.FailBuild = false;
         (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "build" )).ShouldBeTrue();
         var profile = PublishedProfile.Parse( File.ReadAllBytes( path ) );
-        profile.ProducedPackages["X.Up"].Version.ShouldBeGreaterThan( PublishedProfile.Parse( content ).ProducedPackages["X.Up"].Version );
+        var previous = PublishedProfile.Parse( content );
+        profile.ProducedPackages["X.Up"].Version.ShouldBeGreaterThan( previous.ProducedPackages["X.Up"].Version );
+        previous.Version.CINumber.ShouldBe( 0 );
+        profile.Version.CINumber.ShouldBe( 1, "The failed build consumed no number." );
+        profile.Version.ShouldBeGreaterThan( previous.Version );
+
+        // A build with nothing to build writes the profile again: another version.
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "build" )).ShouldBeTrue();
+        PublishedProfile.Parse( File.ReadAllBytes( path ) ).Version.CINumber.ShouldBe( 2 );
+    }
+
+    /// <summary>
+    /// An unreadable previous local profile is replaced: its version is unknown, the new one starts at 0.
+    /// </summary>
+    [Test]
+    public async Task an_unreadable_local_profile_is_replaced_and_its_version_restarts_at_0_Async()
+    {
+        using var testEnv = await TestHelper.CKliCreateFakeBuildTestEnvAsync().ConfigureAwait( false );
+        var stack = await testEnv.CreateStackAsync( pluginConfigurationEditor: Helper.ConfigureFakeFeeds ).ConfigureAwait( false );
+        var world = stack.DefaultWorld;
+        var (rUp, _, _, _) = await CreateWorldAsync( world ).ConfigureAwait( false );
+
+        TestHelper.TouchAndCommit( rUp.WorkingFolderPath, branchName: null );
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "build" )).ShouldBeTrue();
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "build" )).ShouldBeTrue();
+        ReadLocalProfile( stack ).Version.CINumber.ShouldBe( 1 );
+
+        File.WriteAllText( LocalProfilePath( stack ), "Not a profile." );
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "build" )).ShouldBeTrue();
+        ReadLocalProfile( stack ).Version.CINumber.ShouldBe( 0 );
+    }
+
+    /// <summary>
+    /// The CI number of a local profile version follows the previous local profile only when it has the same date and
+    /// the same branch: another date, another branch, no previous one or a previous one without CI number (CKli 0.70.0)
+    /// start at 0.
+    /// </summary>
+    [Test]
+    public async Task the_local_profile_version_follows_the_previous_one_of_the_same_date_and_branch_Async()
+    {
+        using var testEnv = await TestHelper.CKliCreateFakeBuildTestEnvAsync().ConfigureAwait( false );
+        var stack = await testEnv.CreateStackAsync( pluginConfigurationEditor: Helper.ConfigureFakeFeeds ).ConfigureAwait( false );
+        var rUp = await stack.DefaultWorld.CreateRepoAsync( "X-Up", "v1.0.0" ).ConfigureAwait( false );
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, rUp.Root, "branch", "open", "romeo", "--link", "Full" )).ShouldBeTrue();
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, rUp.Root, "branch", "open", "explo/spike" )).ShouldBeTrue();
+
+        var (s, w) = StackRepository.TryOpenWorldFromPath( TestHelper.Monitor, stack.DefaultWorld.WorldRoot, out var error, skipPullStack: true );
+        error.ShouldBeFalse();
+        using( s )
+        {
+            var branches = w.ShouldNotBeNull().GetRequiredPlugin<BranchModelPlugin>( TestHelper.Monitor ).ShouldNotBeNull().BranchNamespace;
+            var stable = branches.Root;
+            var romeo = branches.Find( "romeo" ).ShouldNotBeNull();
+            var spike = branches.Find( "explo/spike" ).ShouldNotBeNull();
+            var day = new DateTime( 2026, 12, 11, 10, 0, 0, DateTimeKind.Utc );
+
+            Create( stable, day, null ).ShouldBe( "2026.12.11-0.local.0.ci.0" );
+            Create( romeo, day, null ).ShouldBe( "2026.12.11-0.romeo-local.0.ci.0" );
+            Create( spike, day, null ).ShouldBe( "2026.12.11-0.spike-local.0.ci.0" );
+            Create( stable, day, "2026.12.11-0.local.0.ci.4" ).ShouldBe( "2026.12.11-0.local.0.ci.5" );
+            Create( spike, day, "2026.12.11-0.spike-local.0.ci.0" ).ShouldBe( "2026.12.11-0.spike-local.0.ci.1" );
+            Create( stable, day.AddDays( 1 ), "2026.12.11-0.local.0.ci.4" ).ShouldBe( "2026.12.12-0.local.0.ci.0", "Another date." );
+            Create( romeo, day, "2026.12.11-0.local.0.ci.4" ).ShouldBe( "2026.12.11-0.romeo-local.0.ci.0", "Another branch." );
+            Create( stable, day, "2026.12.11-0.local" ).ShouldBe( "2026.12.11-0.local.0.ci.0", "A CKli 0.70.0 local profile." );
+        }
+
+        static string Create( BranchName branch, DateTime date, string? previous )
+        {
+            return PublishPlugin.CreateLocalProfileVersion( branch, date, previous == null ? null : TimeVersion.Parse( previous ) ).ToString();
+        }
     }
 
     static async Task<(FakeBuildRepo Up, FakeBuildRepo Down, FakeBuildRepo Sibling, FakeBuildRepo Other)> CreateWorldAsync( FakeBuildWorld world )
