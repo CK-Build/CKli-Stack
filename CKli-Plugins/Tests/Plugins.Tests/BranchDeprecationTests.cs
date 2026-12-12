@@ -57,8 +57,40 @@ public class BranchDeprecationTests
         using( TestHelper.Monitor.CollectTexts( out var logs ) )
         {
             (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "branch", "deprecate", "no-such-branch", "--days", "3" )).ShouldBeFalse();
-            logs.ShouldContain( l => l.Contains( "Invalid opened branch 'no-such-branch'." ) );
+            logs.ShouldContain( l => l.StartsWith( "Invalid branch name 'no-such-branch'." ) );
         }
+    }
+
+    /// <summary>
+    /// A branch that is not opened anymore (closed or discarded) can still have published versions: they can be deprecated.
+    /// </summary>
+    [Test]
+    public async Task deprecating_a_branch_that_is_not_opened_Async()
+    {
+        using var testEnv = await TestHelper.CKliCreateFakeBuildTestEnvAsync().ConfigureAwait( false );
+        var stack = await testEnv.CreateStackAsync( pluginConfigurationEditor: Helper.ConfigureFakeFeeds ).ConfigureAwait( false );
+        var world = stack.DefaultWorld;
+
+        var core = await world.CreateRepoAsync( "X-Core", "v1.0.0" ).ConfigureAwait( false );
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "branch", "open", "explo/ucc", "--parent", "stable", "--link", "Full" )).ShouldBeTrue();
+        TestHelper.TouchAndCommit( core.WorkingFolderPath, branchName: null );
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "publish", "--regular" )).ShouldBeTrue();
+        GetTagNames( core ).ShouldContain( t => t.Contains( ".ucc" ) );
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "branch", "discard", "explo/ucc" )).ShouldBeTrue();
+
+        // The "-d" short flag is "--dry-run".
+        using( TestHelper.Monitor.CollectTexts( out var logs ) )
+        {
+            (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "branch", "deprecate", "explo/ucc", "--immediate", "-d" )).ShouldBeTrue();
+            logs.ShouldContain( "Branch 'explo/ucc' is not opened: deprecating the published versions of its line." );
+            logs.ShouldContain( l => l.StartsWith( "Would deprecate " ) && l.EndsWith( " version(s) of branch 'explo/ucc'." ) );
+        }
+        GetTagNames( core ).ShouldNotContain( t => t.EndsWith( "+deprecated" ) );
+
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "branch", "deprecate", "explo/ucc", "--immediate" )).ShouldBeTrue();
+        var tags = GetTagNames( core );
+        tags.Where( t => t.Contains( ".ucc" ) ).ShouldAllBe( t => t.EndsWith( "+deprecated" ), "Every 'ucc' version is dead." );
+        tags.ShouldContain( "v1.0.0", "The stable versions are not touched." );
     }
 
     /// <summary>
