@@ -24,6 +24,56 @@ namespace Plugins.Tests;
 public class PackageReferenceReadingTests
 {
     /// <summary>
+    /// The "Directory.Build.props" and "Directory.Packages.props" of the repository root are read like the ones of any
+    /// other folder: a project inherits them. They used to be skipped (the walk stopped on the root's empty path before
+    /// loading its files), so their references were neither consumed nor updated, and Central Package Management (whose
+    /// "Directory.Packages.props" is at the root) was invisible.
+    /// </summary>
+    [Test]
+    public async Task the_root_props_files_are_read_Async()
+    {
+        using var testEnv = await TestHelper.CKliCreateFakeBuildTestEnvAsync().ConfigureAwait( false );
+        var stack = await testEnv.CreateStackAsync( pluginConfigurationEditor: BoundsConfiguration( "Ext.Bounded", "2.0.0[LockMajor]" ) )
+                                 .ConfigureAwait( false );
+        var world = stack.DefaultWorld;
+
+        var rCore = await world.CreateRepoAsync( "X-Core", "v1.0.1" ).ConfigureAwait( false );
+        using( var e = rCore.CreateEditor() )
+        {
+            // Out of its bound: the build brings it back to the bound's base version.
+            AddFile( e, "Directory.Build.props", """
+                <Project>
+                    <ItemGroup>
+                        <PackageReference Include="Ext.Bounded" Version="1.0.0" />
+                    </ItemGroup>
+                </Project>
+                """ );
+            AddFile( e, "Directory.Packages.props", """
+                <Project>
+                    <ItemGroup>
+                        <PackageVersion Include="Ext.Central" Version="1.0.0" />
+                    </ItemGroup>
+                </Project>
+                """ );
+            TestHelper.TouchAndCommit( e.GitRepository.Repository, "X.Core/X.Core.csproj", "dev/stable", "Referencing 'Ext.Central'.", content =>
+            {
+                content.ShouldNotBeNull();
+                return content.Replace( "</ItemGroup>", """
+                        <PackageReference Include="Ext.Central" />
+                    </ItemGroup>
+                    """ );
+            } );
+        }
+
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "publish", "--regular" )).ShouldBeTrue();
+
+        PublishedDependencies( stack ).ShouldBe( ["Ext.Bounded@2.0.0", "Ext.Central@1.0.0"], ignoreOrder: true );
+        // A non CI build integrates "dev/stable" and commits its "Updated dependencies." on "stable".
+        ReadFile( rCore, "stable", "Directory.Build.props" )
+            .ShouldContain( """<PackageReference Include="Ext.Bounded" Version="2.0.0" />""" );
+    }
+
+    /// <summary>
     /// An analyzer pins the version of the compiler packages it is built against: its references (and the ones it
     /// inherits from a "Directory.Build.props") are neither consumed, nor checked by the one version per package rule,
     /// nor updated by the build.
