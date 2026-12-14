@@ -579,6 +579,96 @@ public class ProjectMoveTests
 
     // X-Source (v1.0.0, with the libraries) and X-Target (v2.0.0). On "sierra", Lib.C and Lib.A move to X-Target (its
     // branch fake is 'v2.0.1+fake'), and the move is committed.
+    /// <summary>
+    /// A Roslyn component has no dependency for CKli: its package references are left untouched (a package now produced
+    /// by its own repository stays a package reference) and its pinned version is never the one a new package reference
+    /// borrows. Here the source's analyzer pins Lib.A 0.9.0 (the source produces Lib.A: legal, it is not a dependency):
+    /// Lib.B, whose project reference to the moved Lib.A becomes a package reference, gets the target's starting version.
+    /// The target's analyzer pins Lib.C 0.9.0, that the target now produces: it stays a package reference.
+    /// </summary>
+    [Test]
+    public async Task the_references_of_a_Roslyn_component_are_left_untouched_Async()
+    {
+        using var testEnv = await TestHelper.CKliCreateFakeBuildTestEnvAsync().ConfigureAwait( false );
+        var stack = await testEnv.CreateStackAsync().ConfigureAwait( false );
+        var world = stack.DefaultWorld;
+
+        var source = await world.CreateRepoAsync( "X-Source", "v1.0.0" ).ConfigureAwait( false );
+        await AddLibrariesAsync( source ).ConfigureAwait( false );
+        await AddRoslynComponentAsync( source, "Analyzers/S.Analyzer", """<PackageReference Include="Lib.A" Version="0.9.0" />""" ).ConfigureAwait( false );
+        var target = await world.CreateRepoAsync( "X-Target", null ).ConfigureAwait( false );
+        await AddRoslynComponentAsync( target, "Analyzers/T.Analyzer", """<PackageReference Include="Lib.C" Version="0.9.0" />""" ).ConfigureAwait( false );
+
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, target.Root, "project", "move", "Lib.C,Lib.A,Lib.A.Tests" )).ShouldBeTrue();
+
+        var s = source.WorkingFolderPath;
+        var t = target.WorkingFolderPath;
+        File.ReadAllText( s.Combine( "Lib.B/Lib.B.csproj" ) ).ShouldContain( """<PackageReference Include="Lib.A" Version="1.0.1" />""",
+                                                                            customMessage: "The target's starting version, not the analyzer's 0.9.0." );
+        File.ReadAllText( s.Combine( "Analyzers/S.Analyzer/S.Analyzer.csproj" ) ).ShouldContain( """<PackageReference Include="Lib.A" Version="0.9.0" />""" );
+        var targetAnalyzer = t.Combine( "Analyzers/T.Analyzer/T.Analyzer.csproj" );
+        File.ReadAllText( targetAnalyzer ).ShouldContain( """<PackageReference Include="Lib.C" Version="0.9.0" />""" );
+        ReadProjectReferences( targetAnalyzer ).ShouldBeEmpty();
+    }
+
+    /// <summary>
+    /// The project references of a Roslyn component follow the moved projects inside a repository, but they are never
+    /// converted into package references: a move that would make one cross a repository boundary is refused (left
+    /// untouched, it would target a project of another repository).
+    /// </summary>
+    [Test]
+    public async Task a_Roslyn_component_reference_cannot_cross_a_repository_boundary_Async()
+    {
+        using var testEnv = await TestHelper.CKliCreateFakeBuildTestEnvAsync().ConfigureAwait( false );
+        var stack = await testEnv.CreateStackAsync().ConfigureAwait( false );
+        var world = stack.DefaultWorld;
+
+        var source = await world.CreateRepoAsync( "X-Source", "v1.0.0" ).ConfigureAwait( false );
+        await AddLibrariesAsync( source ).ConfigureAwait( false );
+        await AddRoslynComponentAsync( source, "Analyzers/S.Analyzer", """<ProjectReference Include="..\..\Lib.C\Lib.C.csproj" />""" ).ConfigureAwait( false );
+        var target = await world.CreateRepoAsync( "X-Target", null ).ConfigureAwait( false );
+
+        // Inside the repository, the analyzer's project reference follows.
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, source.Root, "project", "move", "Lib.C", "-t", "Libs" )).ShouldBeTrue();
+        var s = source.WorkingFolderPath;
+        ReadProjectReferences( s.Combine( "Analyzers/S.Analyzer/S.Analyzer.csproj" ) ).ShouldBe( @"..\..\Libs\Lib.C\Lib.C.csproj" );
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, source.Root, "commit", "Moved Lib.C." )).ShouldBeTrue();
+
+        // Across repositories, the move is refused and nothing changes.
+        using( TestHelper.Monitor.CollectTexts( out var logs ) )
+        {
+            (await CKliCommands.ExecAsync( TestHelper.Monitor, target.Root, "project", "move", "Lib.C" )).ShouldBeFalse();
+            logs.ShouldContain( l => l.Contains( "'X-Source/Analyzers/S.Analyzer/S.Analyzer.csproj' is a Roslyn component that references 'Lib.C'" ),
+                                customMessage: logs.Concatenate( Environment.NewLine ) );
+        }
+        File.Exists( s.Combine( "Libs/Lib.C/Lib.C.csproj" ) ).ShouldBeTrue();
+    }
+
+    // Adds a Roslyn component project in a folder of a repository, first in its solution, and commits.
+    static async Task AddRoslynComponentAsync( FakeBuildRepo repo, NormalizedPath folder, string items )
+    {
+        var root = repo.WorkingFolderPath;
+        var name = folder.LastPart;
+        Directory.CreateDirectory( root.Combine( folder ) );
+        File.WriteAllText( root.Combine( folder ).AppendPart( name + ".csproj" ), $"""
+            <Project Sdk="Microsoft.NET.Sdk">
+                <PropertyGroup>
+                    <TargetFramework>netstandard2.0</TargetFramework>
+                    <IsRoslynComponent>true</IsRoslynComponent>
+                </PropertyGroup>
+                <ItemGroup>
+                    {items}
+                </ItemGroup>
+            </Project>
+            """ );
+        var slnx = root.AppendPart( repo.SolutionFileName );
+        File.WriteAllText( slnx, File.ReadAllText( slnx ).Replace( "<Solution>", $"""
+            <Solution>
+                <Project Path="{folder}/{name}.csproj" />
+            """ ) );
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, repo.Root, "commit", $"Added {name}." )).ShouldBeTrue();
+    }
+
     static async Task<(FakeBuildRepo Source, FakeBuildRepo Target)> ArrangeMoveOnSierraAsync( FakeBuildWorld world )
     {
         var source = await world.CreateRepoAsync( "X-Source", "v1.0.0" ).ConfigureAwait( false );
