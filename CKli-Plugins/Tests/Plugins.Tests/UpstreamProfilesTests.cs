@@ -6,6 +6,7 @@ using CKli.Publish.Plugin;
 using NUnit.Framework;
 using Shouldly;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Xml.Linq;
@@ -135,10 +136,19 @@ public class UpstreamProfilesTests
         RecordedProfiles( stack ).ShouldBe( [$"""<Profile Version="{refProfile.Version}" />"""] );
     }
 
+    static string CKonf( string world, string version ) => $$"""
+        {
+          // The catalog of the solution.
+          "$configurator": { "World": "{{world}}", "Version": "{{version}}" },
+          "Domain": "X"
+        }
+        """;
+
     /// <summary>
-    /// A root "ckonf.json" whose "$configurator" names a World Reference: "deps update" writes the profile chosen for
+    /// A root "ckonf.jsonc" whose "$configurator" names a World Reference: "deps update" writes the profile chosen for
     /// it (only the Version string changes, the comments stay), a second run changes nothing, a key naming another
-    /// World is left alone, and a regular build refuses a Version that differs from the recorded profile.
+    /// World is left alone (a "ckonf.json" that is not rewritten keeps its name), and a regular build refuses a Version
+    /// that differs from the recorded profile.
     /// </summary>
     [Test]
     public async Task deps_update_writes_the_configurator_Version_and_a_regular_build_checks_it_Async()
@@ -149,39 +159,95 @@ public class UpstreamProfilesTests
         var refUrl = refStack.Remotes.StackUri.ToString().TrimEnd( '/' );
         var rOther = await world.CreateRepoAsync( "X-Other", "v0.1.0" ).ConfigureAwait( false );
 
-        static string CKonf( string world, string version ) => $$"""
-            {
-              // The catalog of the solution.
-              "$configurator": { "World": "{{world}}", "Version": "{{version}}" },
-              "Domain": "X"
-            }
-            """;
-        TestHelper.TouchAndCommit( rApp.WorkingFolderPath, branchName: null, fileName: "ckonf.json", fileContent: _ => CKonf( refUrl + ".git", "2020.1.1" ) );
+        TestHelper.TouchAndCommit( rApp.WorkingFolderPath, branchName: null, fileName: "ckonf.jsonc", fileContent: _ => CKonf( refUrl + ".git", "2020.1.1" ) );
         TestHelper.TouchAndCommit( rOther.WorkingFolderPath, branchName: null, fileName: "ckonf.json", fileContent: _ => CKonf( "https://github.com/Some/Other-Stack", "2020.1.1" ) );
 
         (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "deps", "update", "--all" )).ShouldBeTrue();
-        CKonfOf( rApp, "dev/stable" ).ShouldBe( CKonf( refUrl + ".git", refProfile.Version.ToString() ) );
-        CKonfOf( rOther, "dev/stable" ).ShouldBe( CKonf( "https://github.com/Some/Other-Stack", "2020.1.1" ), "Another World is left alone." );
+        CKonfOf( rApp, "dev/stable", "ckonf.jsonc" ).ShouldBe( CKonf( refUrl + ".git", refProfile.Version.ToString() ) );
+        CKonfOf( rOther, "dev/stable", "ckonf.json" ).ShouldBe( CKonf( "https://github.com/Some/Other-Stack", "2020.1.1" ), "Another World is left alone." );
+        CKonfOf( rOther, "dev/stable", "ckonf.jsonc" ).ShouldBeNull( "Only a writer moves the file." );
 
         var refs = GetRefs( rApp );
         (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "deps", "update", "--all" )).ShouldBeTrue();
         GetRefs( rApp ).ShouldBe( refs, "Nothing to change: no commit." );
 
         // The Version is changed by hand: a regular build refuses it, a CI build doesn't check.
-        TestHelper.TouchAndCommit( rApp.WorkingFolderPath, branchName: "dev/stable", fileName: "ckonf.json", fileContent: _ => CKonf( refUrl, "2020.1.1" ) );
+        TestHelper.TouchAndCommit( rApp.WorkingFolderPath, branchName: "dev/stable", fileName: "ckonf.jsonc", fileContent: _ => CKonf( refUrl, "2020.1.1" ) );
         using( TestHelper.Monitor.CollectTexts( out var logs ) )
         {
             (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "build", "--regular" )).ShouldBeFalse();
             logs.ShouldContain( l => l.Contains( $"doesn't name the recorded profile 'v{refProfile.Version}'" )
-                                     && l.Contains( "'X-App/ckonf.json' names '2020.1.1'." ) );
+                                     && l.Contains( "'X-App/ckonf.jsonc' names '2020.1.1'." ) );
         }
         (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "build" )).ShouldBeTrue();
     }
 
-    static string? CKonfOf( FakeBuildRepo r, string branch )
+    /// <summary>
+    /// A root "ckonf.json", the former name of "ckonf.jsonc", is read as a fallback: "deps update" rewrites it as a
+    /// "ckonf.jsonc" (a writer moves the file) in the commit of the package versions, and a regular build reads it there.
+    /// </summary>
+    [Test]
+    public async Task deps_update_moves_a_ckonf_json_to_ckonf_jsonc_Async()
+    {
+        using var testEnv = await TestHelper.CKliCreateFakeBuildTestEnvAsync().ConfigureAwait( false );
+        var (refStack, stack, rApp, refProfile) = await ArrangeAsync( testEnv ).ConfigureAwait( false );
+        var world = stack.DefaultWorld;
+        var refUrl = refStack.Remotes.StackUri.ToString().TrimEnd( '/' );
+
+        TestHelper.TouchAndCommit( rApp.WorkingFolderPath, branchName: null, fileName: "ckonf.json", fileContent: _ => CKonf( refUrl, "2020.1.1" ) );
+        using( TestHelper.Monitor.CollectTexts( out var logs ) )
+        {
+            (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "deps", "update", "--all" )).ShouldBeTrue();
+            logs.ShouldContain( $"'X-App/ckonf.json': \"$configurator\" Version '{refProfile.Version}' (was '2020.1.1')." );
+        }
+        CKonfOf( rApp, "dev/stable", "ckonf.jsonc" ).ShouldBe( CKonf( refUrl, refProfile.Version.ToString() ) );
+        CKonfOf( rApp, "dev/stable", "ckonf.json" ).ShouldBeNull( "The writer moves the file." );
+        File.Exists( rApp.WorkingFolderPath.AppendPart( "ckonf.json" ) ).ShouldBeFalse();
+        using( var e = rApp.CreateEditor() )
+        {
+            var tip = e.GitRepository.Repository.Branches["dev/stable"].Tip;
+            tip.Parents.Single()["ckonf.json"].ShouldNotBeNull( "The package versions and the move are in the same commit." );
+        }
+
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "build", "--regular" )).ShouldBeTrue();
+    }
+
+    /// <summary>
+    /// A repository that has both a "ckonf.jsonc" and a "ckonf.json": which one is right is unknown, "deps update" and
+    /// a regular build refuse it.
+    /// </summary>
+    [Test]
+    public async Task a_repository_with_both_ckonf_files_is_refused_Async()
+    {
+        using var testEnv = await TestHelper.CKliCreateFakeBuildTestEnvAsync().ConfigureAwait( false );
+        var (refStack, stack, rApp, refProfile) = await ArrangeAsync( testEnv ).ConfigureAwait( false );
+        var world = stack.DefaultWorld;
+        var refUrl = refStack.Remotes.StackUri.ToString().TrimEnd( '/' );
+
+        TestHelper.TouchAndCommit( rApp.WorkingFolderPath, branchName: null, fileName: "ckonf.jsonc", fileContent: _ => CKonf( refUrl, "2020.1.1" ) );
+        TestHelper.TouchAndCommit( rApp.WorkingFolderPath, branchName: null, fileName: "ckonf.json", fileContent: _ => CKonf( refUrl, "2020.1.1" ) );
+        var refs = GetRefs( rApp );
+
+        const string error = "Repository 'X-App': Both 'ckonf.jsonc' and 'ckonf.json' exist: which one is right is unknown.";
+        using( TestHelper.Monitor.CollectTexts( out var logs ) )
+        {
+            (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "deps", "update", "--all" )).ShouldBeFalse();
+            logs.ShouldContain( l => l.StartsWith( error ) );
+        }
+        GetRefs( rApp ).ShouldBe( refs, "Nothing is written." );
+        RecordedProfiles( stack ).ShouldBeEmpty();
+
+        using( TestHelper.Monitor.CollectTexts( out var logs ) )
+        {
+            (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "build", "--regular" )).ShouldBeFalse();
+            logs.ShouldContain( l => l.StartsWith( error ) );
+        }
+    }
+
+    static string? CKonfOf( FakeBuildRepo r, string branch, string fileName )
     {
         using var e = r.CreateEditor();
-        return (e.GitRepository.Repository.Branches[branch]?.Tip["ckonf.json"]?.Target as LibGit2Sharp.Blob)?.GetContentText();
+        return (e.GitRepository.Repository.Branches[branch]?.Tip[fileName]?.Target as LibGit2Sharp.Blob)?.GetContentText();
     }
 
     static List<PublishedProfile> PublishedProfiles( FakeBuildStack stack )
