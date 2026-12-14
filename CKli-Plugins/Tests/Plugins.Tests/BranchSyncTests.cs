@@ -435,7 +435,8 @@ public class BranchSyncTests
     /// </summary>
     internal static async Task<(FakeBuildRepo Core, FakeBuildRepo App)> ArrangeVersionConflictAsync( FakeBuildWorld world,
                                                                                             Action<FakeBuildRepo>? onAppBeforeSwitchingToJuliet = null,
-                                                                                            bool withTemplateProject = false )
+                                                                                            bool withTemplateProject = false,
+                                                                                            bool withRoslynComponent = false )
     {
         var core = await world.CreateRepoAsync( "X-Core", "v1.0.0" ).ConfigureAwait( false );
         var app = await world.CreateRepoAsync( "X-App", "v1.0.0", default, core ).ConfigureAwait( false );
@@ -454,6 +455,29 @@ public class BranchSyncTests
                                                           </Project>
                                                           """,
                                        fileName: "Template.csproj" );
+        }
+        if( withRoslynComponent )
+        {
+            // A Roslyn component of the solution (after its default project) that pins an old version of X-Core.
+            var analyzer = app.WorkingFolderPath.AppendPart( "X.Analyzer" );
+            Directory.CreateDirectory( analyzer );
+            File.WriteAllText( analyzer.AppendPart( "X.Analyzer.csproj" ), $"""
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <TargetFramework>netstandard2.0</TargetFramework>
+                    <IsRoslynComponent>true</IsRoslynComponent>
+                  </PropertyGroup>
+                  <ItemGroup>
+                    <PackageReference Include="{core.DefaultProjectName}" Version="0.9.0" />
+                  </ItemGroup>
+                </Project>
+                """ );
+            var slnx = app.WorkingFolderPath.AppendPart( app.SolutionFileName );
+            File.WriteAllText( slnx, File.ReadAllText( slnx ).Replace( "</Solution>", """
+                    <Project Path="X.Analyzer/X.Analyzer.csproj" />
+                </Solution>
+                """ ) );
+            (await CKliCommands.ExecAsync( TestHelper.Monitor, app.Root, "commit", "Added X.Analyzer." ).ConfigureAwait( false )).ShouldBeTrue();
         }
         TestHelper.TouchAndCommit( core.WorkingFolderPath, branchName: null );
         (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "build", "--regular" ).ConfigureAwait( false )).ShouldBeTrue();
@@ -515,6 +539,32 @@ public class BranchSyncTests
         using var e = app.CreateEditor();
         var template = (Blob)e.GitRepository.Repository.Branches["dev/juliet"].Tip.Tree["A-Templates/Template.csproj"].Target;
         template.GetContentText().ShouldContain( "Version=\"0.0.0-placeholder\"" );
+    }
+
+    /// <summary>
+    /// The project file of a Roslyn component is neither read nor rewritten by the alignment: its pinned version of a
+    /// package that the two sides reference in different versions is not the version of the solution, and it stays.
+    /// </summary>
+    [Test]
+    public async Task the_version_pinned_by_a_Roslyn_component_is_not_aligned_Async()
+    {
+        using var testEnv = await TestHelper.CKliCreateFakeBuildTestEnvAsync().ConfigureAwait( false );
+        var stack = await testEnv.CreateStackAsync( pluginConfigurationEditor: Helper.ConfigureFakeFeeds ).ConfigureAwait( false );
+        var world = stack.DefaultWorld;
+
+        var (core, app) = await ArrangeVersionConflictAsync( world, withRoslynComponent: true ).ConfigureAwait( false );
+        var julietVersion = Reference( app, "dev/juliet", core.DefaultProjectName );
+
+        using( TestHelper.Monitor.CollectTexts( out var logs ) )
+        {
+            (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "branch", "sync", "juliet", "--all" )).ShouldBeTrue();
+            logs.ShouldContain( l => l.Contains( "into 'dev/juliet' in 'X-App' aligned 1 package version(s):" ) );
+        }
+
+        Reference( app, "dev/juliet", core.DefaultProjectName ).ShouldBe( julietVersion );
+        using var e = app.CreateEditor();
+        var analyzer = (Blob)e.GitRepository.Repository.Branches["dev/juliet"].Tip.Tree["X.Analyzer/X.Analyzer.csproj"].Target;
+        analyzer.GetContentText().ShouldContain( "Version=\"0.9.0\"" );
     }
 
     // Moves the default project folder of a repository under a folder, on a branch that is not checked out.
