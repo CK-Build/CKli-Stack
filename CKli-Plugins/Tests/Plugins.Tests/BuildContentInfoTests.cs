@@ -236,6 +236,62 @@ public class BuildContentInfoTests
     }
 
     /// <summary>
+    /// The build ignores the projects of the Roslyn components (they have no dependency for CKli): their top level
+    /// and transitive packages are skipped. The predicate receives the "path" of the project as the json has it (an
+    /// absolute path with backslashes on Windows): the build reads the project file there.
+    /// </summary>
+    [Test]
+    public void the_packages_of_an_ignored_project_are_skipped()
+    {
+        const string json = """
+            {
+              "version": 1,
+              "parameters": "--include-transitive",
+              "projects": [
+                {
+                  "path": "C:\\Repo\\Lib\\Lib.csproj",
+                  "frameworks": [
+                    {
+                      "framework": "net10.0",
+                      "topLevelPackages": [
+                        { "id": "Microsoft.CodeAnalysis.CSharp", "requestedVersion": "4.14.0", "resolvedVersion": "4.14.0" }
+                      ],
+                      "transitivePackages": [
+                        { "id": "Deep.Lib", "resolvedVersion": "1.0.0" }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "path": "C:\\Repo\\Analyzer\\Analyzer.csproj",
+                  "frameworks": [
+                    {
+                      "framework": "netstandard2.0",
+                      "topLevelPackages": [
+                        { "id": "Microsoft.CodeAnalysis.CSharp", "requestedVersion": "4.8.0", "resolvedVersion": "4.8.0" }
+                      ],
+                      "transitivePackages": [
+                        { "id": "Deep.Analyzer", "resolvedVersion": "2.0.0" }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+            """;
+        var roslynComponents = new System.Collections.Generic.HashSet<string>( System.StringComparer.OrdinalIgnoreCase ) { "c:/repo/analyzer/analyzer.csproj" };
+        BuildResult.ReadConsumedPackages( TestHelper.Monitor, json, "test", out var top, out var transitive,
+                                          path => roslynComponents.Contains( new NormalizedPath( path ).Path ) )
+                   .ShouldBeTrue();
+        top.Select( p => p.ToString() ).ShouldBe( ["Microsoft.CodeAnalysis.CSharp@4.14.0"] );
+        transitive.Select( p => p.ToString() ).ShouldBe( ["Deep.Lib@1.0.0"] );
+
+        // Without the predicate, both versions are consumed.
+        BuildResult.ReadConsumedPackages( TestHelper.Monitor, json, "test", out top, out _ ).ShouldBeTrue();
+        top.Select( p => p.ToString() ).ShouldBe( ["Microsoft.CodeAnalysis.CSharp@4.14.0", "Microsoft.CodeAnalysis.CSharp@4.8.0"], ignoreOrder: true );
+    }
+
+    /// <summary>
     /// Without '--include-transitive' the property is absent from the json, not empty: reading such an
     /// output yields no transitive package rather than failing.
     /// </summary>
