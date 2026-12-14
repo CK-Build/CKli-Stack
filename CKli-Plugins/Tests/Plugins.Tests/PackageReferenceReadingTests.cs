@@ -17,7 +17,8 @@ namespace Plugins.Tests;
 /// <summary>
 /// How the shallow read of a solution sees the &lt;PackageReference&gt; of a project: a Roslyn component
 /// (&lt;IsRoslynComponent&gt;true&lt;/IsRoslynComponent&gt;) has no dependency at all, and a
-/// &lt;PackageReference Remove="..." /&gt; removes a package from what a project inherits.
+/// &lt;PackageReference Remove="..." /&gt; removes a package from what a project inherits. A
+/// &lt;PackageReference Update="..." /&gt; can only change metadata, not the version.
 /// These tests use the fake build harness only.
 /// </summary>
 public class PackageReferenceReadingTests
@@ -105,10 +106,12 @@ public class PackageReferenceReadingTests
                     <ItemGroup>
                         <PackageReference Remove="Ext.Gone; Ext.Kept" />
                         <PackageReference Include="Ext.Own" Version="1.0.0" />
+                        <PackageReference Update="Ext.Common" PrivateAssets="all" />
                     </ItemGroup>
                 </Project>
                 """ );
             // Ext.Kept is not removed by X.B: it is consumed. Its own Ext.Dropped is removed after it.
+            // The Update of X.A only changes metadata: it is skipped.
             AddProject( e, rCore, "src/X.B/X.B.csproj", """
                 <Project Sdk="Microsoft.NET.Sdk">
                     <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
@@ -134,6 +137,47 @@ public class PackageReferenceReadingTests
                                     customMessage: texts.Concatenate( Environment.NewLine ) );
         }
         PublishedDependencies( stack ).ShouldBe( ["Ext.Common@1.0.0", "Ext.Kept@1.0.0", "Ext.Own@1.0.0"], ignoreOrder: true );
+    }
+
+    /// <summary>
+    /// A &lt;PackageReference Update="..." /&gt; that changes the version of an inherited reference would give the
+    /// package another version in one project only: the solution cannot be read.
+    /// </summary>
+    [Test]
+    public async Task PackageReference_Update_with_a_version_is_an_error_Async()
+    {
+        using var testEnv = await TestHelper.CKliCreateFakeBuildTestEnvAsync().ConfigureAwait( false );
+        var stack = await testEnv.CreateStackAsync( pluginConfigurationEditor: Helper.ConfigureFakeFeeds ).ConfigureAwait( false );
+        var world = stack.DefaultWorld;
+
+        var rCore = await world.CreateRepoAsync( "X-Core", "v1.0.1" ).ConfigureAwait( false );
+        using( var e = rCore.CreateEditor() )
+        {
+            AddFile( e, "src/Directory.Build.props", """
+                <Project>
+                    <ItemGroup>
+                        <PackageReference Include="Ext.Common" Version="1.0.0" />
+                    </ItemGroup>
+                </Project>
+                """ );
+            AddProject( e, rCore, "src/X.A/X.A.csproj", """
+                <Project Sdk="Microsoft.NET.Sdk">
+                    <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
+                    <ItemGroup>
+                        <PackageReference Update="Ext.Common" Version="2.0.0" />
+                    </ItemGroup>
+                </Project>
+                """ );
+        }
+
+        using( TestHelper.Monitor.CollectTexts( out var logs ) )
+        {
+            (await CKliCommands.ExecAsync( TestHelper.Monitor, world.WorldRoot, "build", "--regular", "--dry-run" )).ShouldBeFalse();
+            logs.ShouldContain( l => l.Contains( "Unsupported version in:" )
+                                     && l.Contains( "In file 'src/X.A/X.A.csproj'." )
+                                     && l.Contains( """A <PackageReference Update="..." /> can only change metadata""" ),
+                                customMessage: logs.Concatenate( Environment.NewLine ) );
+        }
     }
 
     static void AddFile( FakeBuildRepo.Editor e, string path, string content )
